@@ -8,6 +8,7 @@ service firebase.storage {
     function isWhitelisted() {
       return isSignedIn()
         && firestore.exists(/databases/(default)/documents/config/whitelist)
+        && firestore.get(/databases/(default)/documents/config/whitelist).data.emails is list
         && firestore.get(/databases/(default)/documents/config/whitelist).data.emails.size() <= 7
         && (
           request.auth.token.email in firestore.get(/databases/(default)/documents/config/whitelist).data.emails

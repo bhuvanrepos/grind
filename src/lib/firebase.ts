@@ -54,6 +54,8 @@ if (isFirebaseConfigured) {
   auth = getAuth(app);
   db = getFirestore(app);
   storage = getStorage(app);
+  storage.maxUploadRetryTime = 12000;
+  storage.maxOperationRetryTime = 12000;
 }
 
 export const googleProvider = new GoogleAuthProvider();

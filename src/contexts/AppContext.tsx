@@ -1562,6 +1562,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       } else {
         await deleteUserStorageFile(item.imageStoragePath);
         await deleteUserStorageFile(item.audioStoragePath);
+        if (item.images?.length) {
+          await Promise.all(item.images.map((img) => deleteUserStorageFile(img.storagePath)));
+        }
+        if (item.audioTracks?.length) {
+          await Promise.all(
+            item.audioTracks.map((trk) => deleteUserStorageFile(trk.storagePath))
+          );
+        }
         await removeMotivationMedia(currentUser.uid, item.id);
       }
       pushToast({ type: 'info', title: 'Motivation media removed' });

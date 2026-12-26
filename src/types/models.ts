@@ -157,6 +157,19 @@ export interface VaultLink {
   updatedAtMs: number;
 }
 
+export interface StudioCarouselImage {
+  url: string;
+  storagePath: string;
+  orientation: 'landscape' | 'vertical';
+}
+
+export interface StudioAudioTrack {
+  id: string;
+  title: string;
+  url: string;
+  storagePath: string;
+}
+
 export interface MotivationMediaItem {
   id: string;
   uid: string;
@@ -166,8 +179,10 @@ export interface MotivationMediaItem {
   imageUrl?: string;
   imageStoragePath?: string;
   imageOrientation?: 'landscape' | 'vertical';
+  images?: StudioCarouselImage[];
   audioUrl?: string;
   audioStoragePath?: string;
+  audioTracks?: StudioAudioTrack[];
   createdAtMs: number;
   isBuiltIn?: boolean;
 }
