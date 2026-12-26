@@ -1,0 +1,53 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email != null;
+    }
+
+    function isWhitelisted() {
+      return isSignedIn()
+        && firestore.exists(/databases/(default)/documents/config/whitelist)
+        && firestore.get(/databases/(default)/documents/config/whitelist).data.emails.size() <= 7
+        && (
+          request.auth.token.email in firestore.get(/databases/(default)/documents/config/whitelist).data.emails
+          || request.auth.token.email.lower() in firestore.get(/databases/(default)/documents/config/whitelist).data.emails
+        );
+    }
+
+    // Unified Shared Admin Workspace Storage (accessible to all 7 whitelisted accounts)
+    match /workspaces/{workspaceId}/lockscreens/{allPaths=**} {
+      allow read, delete: if isWhitelisted();
+      allow write: if isWhitelisted()
+        && request.resource != null
+        && request.resource.size < 15 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+    }
+
+    match /workspaces/{workspaceId}/assets/{allPaths=**} {
+      allow read, delete: if isWhitelisted();
+      allow write: if isWhitelisted()
+        && request.resource != null
+        && request.resource.size < 25 * 1024 * 1024
+        && (
+          request.resource.contentType.matches('image/.*')
+          || request.resource.contentType == 'application/pdf'
+        );
+    }
+
+    match /workspaces/{workspaceId}/motivation/{allPaths=**} {
+      allow read, delete: if isWhitelisted();
+      allow write: if isWhitelisted()
+        && request.resource != null
+        && request.resource.size < 50 * 1024 * 1024
+        && (
+          request.resource.contentType.matches('image/.*')
+          || request.resource.contentType.matches('audio/.*')
+        );
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

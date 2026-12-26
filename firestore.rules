@@ -1,0 +1,81 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email != null;
+    }
+
+    function whitelistDoc() {
+      return get(/databases/$(database)/documents/config/whitelist);
+    }
+
+    function isWhitelisted() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/config/whitelist)
+        && whitelistDoc().data.emails is list
+        && whitelistDoc().data.emails.size() <= 7
+        && (
+          request.auth.token.email in whitelistDoc().data.emails
+          || request.auth.token.email.lower() in whitelistDoc().data.emails
+        );
+    }
+
+    // Strict 7-account whitelist & shared admin workspace config (managed in Console/Admin SDK)
+    match /config/whitelist {
+      allow read: if isSignedIn();
+      allow write: if false;
+    }
+
+    // Global read-only default study templates (cloneable)
+    match /globalTemplates/{templateId} {
+      allow read: if isWhitelisted();
+      allow write: if false;
+    }
+
+    // Unified Shared Admin Workspace accessible to all 7 whitelisted accounts
+    match /workspaces/{workspaceId} {
+      allow read, write: if isWhitelisted();
+
+      match /cycles/{cycleId} {
+        allow read, write: if isWhitelisted();
+      }
+
+      match /sessions/{sessionId} {
+        allow read, write: if isWhitelisted();
+      }
+
+      match /reports/{reportId} {
+        allow read, write: if isWhitelisted();
+      }
+
+      match /assets/{assetId} {
+        allow read, write: if isWhitelisted();
+      }
+
+      match /templates/{templateId} {
+        allow read, write: if isWhitelisted();
+      }
+
+      match /vaultLinks/{linkId} {
+        allow read, write: if isWhitelisted();
+      }
+
+      match /motivationMedia/{mediaId} {
+        allow read, write: if isWhitelisted();
+      }
+
+      match /userSettings/{settingId} {
+        allow read, write: if isWhitelisted();
+      }
+    }
+
+    // Legacy per-UID fallback (strictly owner + whitelisted)
+    match /users/{uid}/{document=**} {
+      allow read, write: if isWhitelisted() && request.auth.uid == uid;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
