@@ -183,6 +183,7 @@ export interface MotivationMediaItem {
   audioUrl?: string;
   audioStoragePath?: string;
   audioTracks?: StudioAudioTrack[];
+  repeat?: boolean;
   createdAtMs: number;
   isBuiltIn?: boolean;
 }

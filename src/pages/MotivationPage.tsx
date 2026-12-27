@@ -14,10 +14,12 @@ import {
   Pause,
   Play,
   Plus,
+  Repeat,
   SkipBack,
   SkipForward,
-  Smartphone,
+  SlidersHorizontal,
   Sparkles,
+  Square,
   Trash2,
   Upload,
   Volume2,
@@ -27,11 +29,12 @@ import { useApp } from '../contexts/AppContext';
 import { useViewport } from '../hooks/useViewport';
 import { useResolvedMediaUrl } from '../hooks/useResolvedMediaUrl';
 import { useToast } from '../contexts/ToastContext';
-import { uploadUserFile } from '../services/storageService';
+import { deleteUserStorageFile, uploadUserFile } from '../services/storageService';
 import { AudioVisualizer3D } from '../components/three/AudioVisualizer3D';
 import { TiltCard } from '../components/ui/TiltCard';
 import { MagneticButton } from '../components/ui/MagneticButton';
 import { ModalDrawer } from '../components/ui/ModalDrawer';
+import { WaveformScrubber } from '../components/ui/WaveformScrubber';
 import type {
   MotivationMediaItem,
   StudioAudioTrack,
@@ -40,10 +43,34 @@ import type {
 import { createId } from '../utils/uid';
 import { formatDurationHMS } from '../utils/time';
 
-type StudioFilter = 'all' | 'landscape' | 'vertical' | 'audio';
+type StudioFilter = 'all' | 'photo_carousels' | 'has_mp3' | 'mixed';
 
 const MAX_CAROUSEL_PHOTOS = 10;
 const SLIDESHOW_DURATION_MS = 15_000;
+
+interface DraftPhotoItem {
+  id: string;
+  file: File;
+  previewUrl: string;
+  orientation: 'landscape' | 'vertical';
+}
+
+function probeImageOrientation(file: File): Promise<'landscape' | 'vertical'> {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const ori = img.naturalHeight > img.naturalWidth ? 'vertical' : 'landscape';
+      URL.revokeObjectURL(url);
+      resolve(ori);
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      resolve('landscape');
+    };
+    img.src = url;
+  });
+}
 
 function getCarouselImages(item: MotivationMediaItem | null): StudioCarouselImage[] {
   if (!item) return [];
@@ -89,7 +116,6 @@ interface QueueEntry {
   trackTitle: string;
   url: string;
   photoCount: number;
-  orientation: 'landscape' | 'vertical' | 'none';
 }
 
 export function MotivationPage() {
@@ -104,6 +130,7 @@ export function MotivationPage() {
   const [slideCountdownSec, setSlideCountdownSec] = useState(15);
 
   const [isPlaying, setIsPlaying] = useState(false);
+  const [hasMusicStarted, setHasMusicStarted] = useState(false);
   const [volume, setVolume] = useState(0.75);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -113,6 +140,12 @@ export function MotivationPage() {
     item: MotivationMediaItem;
     index: number;
   } | null>(null);
+
+  const [managingId, setManagingId] = useState<string | null>(null);
+  const [busyCarouselId, setBusyCarouselId] = useState<string | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editSubtitle, setEditSubtitle] = useState('');
+  const [editQuote, setEditQuote] = useState('');
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -125,11 +158,7 @@ export function MotivationPage() {
   const [title, setTitle] = useState('');
   const [subtitle, setSubtitle] = useState('');
   const [quote, setQuote] = useState('');
-  const [imageFiles, setImageFiles] = useState<File[]>([]);
-  const [imagePreviewUrls, setImagePreviewUrls] = useState<string[]>([]);
-  const [imageOrientation, setImageOrientation] = useState<'landscape' | 'vertical'>(
-    'landscape'
-  );
+  const [draftPhotos, setDraftPhotos] = useState<DraftPhotoItem[]>([]);
   const [audioFiles, setAudioFiles] = useState<File[]>([]);
   const [uploading, setUploading] = useState(false);
 
@@ -144,7 +173,28 @@ export function MotivationPage() {
     currentAudioTracks[audioTrackIndex] || currentAudioTracks[0] || null;
   const resolvedAudioUrl = useResolvedMediaUrl(activeAudio?.url);
 
-  // Ordered playlist of all MP3s across all Carousels in sequence
+  const managedCarousel = useMemo(
+    () => motivationMedia.find((m) => m.id === managingId) || null,
+    [motivationMedia, managingId]
+  );
+
+  useEffect(() => {
+    if (managedCarousel) {
+      setEditTitle(managedCarousel.title);
+      setEditSubtitle(managedCarousel.subtitle);
+      setEditQuote(managedCarousel.quote);
+    }
+  }, [managedCarousel]);
+
+  // Cleanup draft blob URLs on unmount
+  useEffect(() => {
+    return () => {
+      draftPhotos.forEach((p) => URL.revokeObjectURL(p.previewUrl));
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Ordered playlist of all MP3s across all Carousels
   const flatMp3Queue = useMemo<QueueEntry[]>(() => {
     const queue: QueueEntry[] = [];
     motivationMedia.forEach((carousel, cIdx) => {
@@ -160,8 +210,6 @@ export function MotivationPage() {
           trackTitle: trk.title,
           url: trk.url,
           photoCount: photos.length,
-          orientation:
-            photos.length > 0 ? photos[0].orientation || carousel.imageOrientation || 'landscape' : 'none',
         });
       });
     });
@@ -171,6 +219,7 @@ export function MotivationPage() {
   useEffect(() => {
     if (motivationMedia.length === 0) {
       setIsPlaying(false);
+      setHasMusicStarted(false);
       setTrackIndex(0);
       setAudioTrackIndex(0);
       setSlideIndex(0);
@@ -184,13 +233,17 @@ export function MotivationPage() {
   }, [motivationMedia.length, trackIndex]);
 
   useEffect(() => {
-    if (slideIndex >= currentImages.length && currentImages.length > 0) {
+    if (currentImages.length === 0) {
+      setSlideIndex(0);
+    } else if (slideIndex >= currentImages.length) {
       setSlideIndex(0);
     }
   }, [currentImages.length, slideIndex]);
 
   useEffect(() => {
-    if (audioTrackIndex >= currentAudioTracks.length && currentAudioTracks.length > 0) {
+    if (currentAudioTracks.length === 0) {
+      setAudioTrackIndex(0);
+    } else if (audioTrackIndex >= currentAudioTracks.length) {
       setAudioTrackIndex(0);
     }
   }, [audioTrackIndex, currentAudioTracks.length]);
@@ -200,28 +253,6 @@ export function MotivationPage() {
       audioRef.current.volume = volume;
     }
   }, [volume]);
-
-  // Previews for up to 10 selected Carousel photos in upload modal
-  useEffect(() => {
-    if (imageFiles.length === 0) {
-      setImagePreviewUrls([]);
-      return;
-    }
-    const urls = imageFiles.map((f) => URL.createObjectURL(f));
-    setImagePreviewUrls(urls);
-
-    const probe = new Image();
-    probe.onload = () => {
-      setImageOrientation(
-        probe.naturalHeight > probe.naturalWidth ? 'vertical' : 'landscape'
-      );
-    };
-    probe.src = urls[0];
-
-    return () => {
-      urls.forEach((u) => URL.revokeObjectURL(u));
-    };
-  }, [imageFiles]);
 
   // 15-second Carousel photo slideshow synced while its respective MP3 is playing
   useEffect(() => {
@@ -253,26 +284,22 @@ export function MotivationPage() {
     return () => window.clearInterval(ticker);
   }, [isPlaying, activeAudio?.url, currentImages.length, trackIndex, slideIndex]);
 
-  const segregated = useMemo(() => {
-    const landscape: Array<{ item: MotivationMediaItem; index: number }> = [];
-    const vertical: Array<{ item: MotivationMediaItem; index: number }> = [];
-    const audioOnly: Array<{ item: MotivationMediaItem; index: number }> = [];
-
-    motivationMedia.forEach((item, index) => {
-      const photos = getCarouselImages(item);
-      if (photos.length === 0) {
-        audioOnly.push({ item, index });
-      } else if (
-        (photos[0]?.orientation || item.imageOrientation) === 'vertical'
-      ) {
-        vertical.push({ item, index });
-      } else {
-        landscape.push({ item, index });
-      }
-    });
-
-    return { landscape, vertical, audioOnly };
-  }, [motivationMedia]);
+  const filteredCarousels = useMemo(() => {
+    return motivationMedia
+      .map((item, index) => ({ item, index }))
+      .filter(({ item }) => {
+        const photos = getCarouselImages(item);
+        const tracks = getCarouselAudioTracks(item);
+        if (studioFilter === 'photo_carousels') return photos.length > 0;
+        if (studioFilter === 'has_mp3') return tracks.length > 0;
+        if (studioFilter === 'mixed') {
+          const hasL = photos.some((p) => p.orientation === 'landscape');
+          const hasV = photos.some((p) => p.orientation === 'vertical');
+          return hasL && hasV;
+        }
+        return true;
+      });
+  }, [motivationMedia, studioFilter]);
 
   const ensureAudioCtx = () => {
     if (!audioCtxRef.current) {
@@ -310,14 +337,31 @@ export function MotivationPage() {
     try {
       await audioRef.current.play();
       setIsPlaying(true);
+      setHasMusicStarted(true);
     } catch {
       setIsPlaying(false);
       pushToast({
         type: 'error',
         title: 'Audio Playback Error',
-        description: 'Check MP3 file format or Firebase Storage CORS configuration.',
+        description: 'Check MP3 file format or CORS configuration.',
       });
     }
+  };
+
+  const stopAllMusic = () => {
+    autoPlayPendingRef.current = false;
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.currentTime = 0;
+    }
+    setIsPlaying(false);
+    setHasMusicStarted(false);
+    setCurrentTime(0);
+    pushToast({
+      type: 'info',
+      title: 'Studio Music Stopped',
+      description: 'Playback stopped and timer reset.',
+    });
   };
 
   // Auto-start playback when switching to a queued MP3 / next Carousel
@@ -335,7 +379,7 @@ export function MotivationPage() {
         type: 'info',
         title: 'Visual-Only Carousel',
         description:
-          'This carousel has no MP3 track attached. Click any MP3 in the queue below or attach an MP3.',
+          'Add an MP3 track to this carousel or click an MP3 in the queue below.',
       });
       return;
     }
@@ -385,8 +429,27 @@ export function MotivationPage() {
     setAudioTrackIndex(entry.audioIndex);
   };
 
-  // Sequential playback on MP3 completion: advances through MP3s -> next Carousel -> stops at final MP3
+  // Sequential playback on MP3 completion:
+  // If Repeat is enabled on the current Carousel -> repeats that Carousel's MP3s only!
+  // Otherwise advances across MP3s -> next Carousel -> stops after final MP3.
   const handleAudioEnded = () => {
+    if (currentTrack?.repeat && currentAudioTracks.length > 0) {
+      if (currentAudioTracks.length === 1) {
+        if (audioRef.current) {
+          audioRef.current.currentTime = 0;
+          setCurrentTime(0);
+          void playCurrentAudioElement();
+        }
+      } else {
+        const nextWithinCarousel = (audioTrackIndex + 1) % currentAudioTracks.length;
+        setCurrentTime(0);
+        setDuration(0);
+        autoPlayPendingRef.current = true;
+        setAudioTrackIndex(nextWithinCarousel);
+      }
+      return;
+    }
+
     const currentPos = flatMp3Queue.findIndex(
       (q) => q.carouselIndex === trackIndex && q.audioIndex === audioTrackIndex
     );
@@ -405,9 +468,10 @@ export function MotivationPage() {
       return;
     }
 
-    // Reached the final MP3 of the last Carousel -> stop completely
+    // Reached the final MP3 of the last Carousel -> stop cleanly
     autoPlayPendingRef.current = false;
     setIsPlaying(false);
+    setHasMusicStarted(false);
     setCurrentTime(0);
     pushToast({
       type: 'info',
@@ -426,63 +490,350 @@ export function MotivationPage() {
     );
   };
 
-  const handleSelectImageFiles = (filesList: FileList | null) => {
+  const toggleRepeatCarousel = async (item: MotivationMediaItem) => {
+    const nextRepeat = !item.repeat;
+    await saveMotivationItem({
+      ...item,
+      repeat: nextRepeat,
+    });
+    pushToast({
+      type: 'info',
+      title: nextRepeat ? `Repeat Locked: ${item.title}` : `Repeat Off: ${item.title}`,
+      description: nextRepeat
+        ? 'This carousel will loop its MP3s continuously without advancing.'
+        : 'Playback will continue to the next carousel when tracks finish.',
+    });
+  };
+
+  // Add Photos directly into an existing Carousel (respecting 10-photo cap + mixed orientation)
+  const handleAddPhotosToCarousel = async (
+    targetItem: MotivationMediaItem,
+    filesList: FileList | null
+  ) => {
+    if (!user || !filesList || filesList.length === 0) return;
+    const existingPhotos = getCarouselImages(targetItem);
+    const remainingSlots = MAX_CAROUSEL_PHOTOS - existingPhotos.length;
+
+    if (remainingSlots <= 0) {
+      pushToast({
+        type: 'info',
+        title: 'Carousel Full (10/10 Photos)',
+        description: 'Delete an existing photo from this carousel before adding more.',
+      });
+      return;
+    }
+
+    const incoming = Array.from(filesList).slice(0, remainingSlots);
+    if (filesList.length > remainingSlots) {
+      pushToast({
+        type: 'info',
+        title: `Added ${remainingSlots} Photo(s)`,
+        description: `Carousels hold up to ${MAX_CAROUSEL_PHOTOS} photos max.`,
+      });
+    }
+
+    setBusyCarouselId(targetItem.id);
+    try {
+      const totalAfter = existingPhotos.length + incoming.length;
+      const perImageInlineCap = Math.min(
+        220_000,
+        Math.floor(660_000 / Math.max(1, totalAfter))
+      );
+
+      const newPhotos = await Promise.all(
+        incoming.map(async (file, idx) => {
+          const [ori, uploaded] = await Promise.all([
+            probeImageOrientation(file),
+            uploadUserFile({
+              uid: user.uid,
+              folder: 'motivation',
+              file,
+              fileNamePrefix: `carousel_${existingPhotos.length + idx + 1}`,
+              maxInlineChars: perImageInlineCap,
+            }),
+          ]);
+          return {
+            url: uploaded.url,
+            storagePath: uploaded.storagePath,
+            orientation: ori,
+          } satisfies StudioCarouselImage;
+        })
+      );
+
+      const merged = [...existingPhotos, ...newPhotos];
+      const firstImg = merged[0];
+      await saveMotivationItem({
+        ...targetItem,
+        images: merged,
+        imageUrl: firstImg?.url || '',
+        imageStoragePath: firstImg?.storagePath || '',
+        imageOrientation: firstImg?.orientation || 'landscape',
+      });
+      pushToast({
+        type: 'success',
+        title: 'Photos Added to Carousel',
+        description: `${targetItem.title} now has ${merged.length}/10 photos.`,
+      });
+    } catch (err) {
+      pushToast({
+        type: 'error',
+        title: 'Add Photo Failed',
+        description: err instanceof Error ? err.message : 'Unable to upload photos.',
+      });
+    } finally {
+      setBusyCarouselId(null);
+    }
+  };
+
+  // Add MP3 tracks directly into an existing Carousel
+  const handleAddMp3sToCarousel = async (
+    targetItem: MotivationMediaItem,
+    filesList: FileList | null
+  ) => {
+    if (!user || !filesList || filesList.length === 0) return;
+    const incoming = Array.from(filesList);
+    const existingTracks = getCarouselAudioTracks(targetItem);
+
+    setBusyCarouselId(targetItem.id);
+    try {
+      const addedTracks = await Promise.all(
+        incoming.map((file, idx) =>
+          uploadUserFile({
+            uid: user.uid,
+            folder: 'motivation',
+            file,
+            fileNamePrefix: `track_${existingTracks.length + idx + 1}`,
+          }).then(
+            (res): StudioAudioTrack => ({
+              id: createId('aud'),
+              title: file.name.replace(/\.[^/.]+$/, ''),
+              url: res.url,
+              storagePath: res.storagePath,
+            })
+          )
+        )
+      );
+
+      const merged = [...existingTracks, ...addedTracks];
+      const firstTrack = merged[0];
+      await saveMotivationItem({
+        ...targetItem,
+        audioTracks: merged,
+        audioUrl: firstTrack?.url || '',
+        audioStoragePath: firstTrack?.storagePath || '',
+      });
+      pushToast({
+        type: 'success',
+        title: 'MP3 Added to Carousel',
+        description: `${targetItem.title} now has ${merged.length} MP3 track(s).`,
+      });
+    } catch (err) {
+      pushToast({
+        type: 'error',
+        title: 'Add MP3 Failed',
+        description: err instanceof Error ? err.message : 'Unable to upload MP3s.',
+      });
+    } finally {
+      setBusyCarouselId(null);
+    }
+  };
+
+  // Delete one individual photo from an existing Carousel
+  const handleRemovePhotoFromCarousel = async (
+    targetItem: MotivationMediaItem,
+    photoIndex: number
+  ) => {
+    const photos = getCarouselImages(targetItem);
+    const removed = photos[photoIndex];
+    const nextPhotos = photos.filter((_, idx) => idx !== photoIndex);
+    const first = nextPhotos[0];
+
+    setBusyCarouselId(targetItem.id);
+    try {
+      if (removed?.storagePath) {
+        await deleteUserStorageFile(removed.storagePath);
+      }
+      await saveMotivationItem({
+        ...targetItem,
+        images: nextPhotos,
+        imageUrl: first?.url || '',
+        imageStoragePath: first?.storagePath || '',
+        imageOrientation: first?.orientation || 'landscape',
+      });
+      if (targetItem.id === currentTrack?.id && slideIndex >= nextPhotos.length) {
+        setSlideIndex(0);
+      }
+      pushToast({ type: 'info', title: 'Photo removed from carousel' });
+    } finally {
+      setBusyCarouselId(null);
+    }
+  };
+
+  // Flip an individual photo's orientation inside an existing Carousel
+  const handleFlipPhotoOrientation = async (
+    targetItem: MotivationMediaItem,
+    photoIndex: number
+  ) => {
+    const photos = getCarouselImages(targetItem);
+    const nextPhotos = photos.map((p, idx) =>
+      idx === photoIndex
+        ? {
+            ...p,
+            orientation:
+              p.orientation === 'vertical' ? ('landscape' as const) : ('vertical' as const),
+          }
+        : p
+    );
+    const first = nextPhotos[0];
+    await saveMotivationItem({
+      ...targetItem,
+      images: nextPhotos,
+      imageOrientation: first?.orientation || targetItem.imageOrientation,
+    });
+  };
+
+  // Delete one individual MP3 from an existing Carousel
+  const handleRemoveMp3FromCarousel = async (
+    targetItem: MotivationMediaItem,
+    audioIdx: number
+  ) => {
+    const tracks = getCarouselAudioTracks(targetItem);
+    const removed = tracks[audioIdx];
+    const nextTracks = tracks.filter((_, idx) => idx !== audioIdx);
+    const first = nextTracks[0];
+
+    if (
+      targetItem.id === currentTrack?.id &&
+      audioIdx === audioTrackIndex &&
+      isPlaying
+    ) {
+      audioRef.current?.pause();
+      setIsPlaying(false);
+    }
+
+    setBusyCarouselId(targetItem.id);
+    try {
+      if (removed?.storagePath) {
+        await deleteUserStorageFile(removed.storagePath);
+      }
+      await saveMotivationItem({
+        ...targetItem,
+        audioTracks: nextTracks,
+        audioUrl: first?.url || '',
+        audioStoragePath: first?.storagePath || '',
+      });
+      if (targetItem.id === currentTrack?.id && audioTrackIndex >= nextTracks.length) {
+        setAudioTrackIndex(0);
+      }
+      pushToast({ type: 'info', title: 'MP3 removed from carousel' });
+    } finally {
+      setBusyCarouselId(null);
+    }
+  };
+
+  const handleSaveCarouselDetails = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!managedCarousel || !editTitle.trim()) return;
+    await saveMotivationItem({
+      ...managedCarousel,
+      title: editTitle.trim(),
+      subtitle: editSubtitle.trim(),
+      quote: editQuote.trim(),
+    });
+    pushToast({ type: 'success', title: 'Carousel Details Saved' });
+  };
+
+  // Draft file handlers for New Carousel creation modal (auto-detect each photo's orientation!)
+  const handleSelectDraftPhotos = async (filesList: FileList | null) => {
     if (!filesList || filesList.length === 0) return;
     const incoming = Array.from(filesList);
-    setImageFiles((prev) => {
-      const combined = [...prev, ...incoming];
-      if (combined.length > MAX_CAROUSEL_PHOTOS) {
-        pushToast({
-          type: 'info',
-          title: `Maximum ${MAX_CAROUSEL_PHOTOS} Photos Per Carousel`,
-          description: `Kept the first ${MAX_CAROUSEL_PHOTOS} selected photos for your carousel series.`,
-        });
-      }
-      return combined.slice(0, MAX_CAROUSEL_PHOTOS);
+    const available = MAX_CAROUSEL_PHOTOS - draftPhotos.length;
+    if (available <= 0) {
+      pushToast({
+        type: 'info',
+        title: `Maximum ${MAX_CAROUSEL_PHOTOS} Photos Per Carousel`,
+      });
+      return;
+    }
+
+    const chosen = incoming.slice(0, available);
+    if (incoming.length > available) {
+      pushToast({
+        type: 'info',
+        title: `Kept First ${available} Photo(s)`,
+        description: `Each carousel supports up to ${MAX_CAROUSEL_PHOTOS} photos.`,
+      });
+    }
+
+    const prepared: DraftPhotoItem[] = await Promise.all(
+      chosen.map(async (file) => ({
+        id: createId('dp'),
+        file,
+        previewUrl: URL.createObjectURL(file),
+        orientation: await probeImageOrientation(file),
+      }))
+    );
+
+    setDraftPhotos((prev) => [...prev, ...prepared].slice(0, MAX_CAROUSEL_PHOTOS));
+  };
+
+  const removeDraftPhoto = (id: string) => {
+    setDraftPhotos((prev) => {
+      const target = prev.find((p) => p.id === id);
+      if (target) URL.revokeObjectURL(target.previewUrl);
+      return prev.filter((p) => p.id !== id);
     });
+  };
+
+  const toggleDraftPhotoOrientation = (id: string) => {
+    setDraftPhotos((prev) =>
+      prev.map((p) =>
+        p.id === id
+          ? { ...p, orientation: p.orientation === 'vertical' ? 'landscape' : 'vertical' }
+          : p
+      )
+    );
   };
 
   const handleSelectAudioFiles = (filesList: FileList | null) => {
     if (!filesList || filesList.length === 0) return;
-    const incoming = Array.from(filesList);
-    setAudioFiles((prev) => [...prev, ...incoming]);
+    setAudioFiles((prev) => [...prev, ...Array.from(filesList)]);
   };
 
   const handleUploadScene = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user || !title.trim()) return;
-    if (imageFiles.length === 0 && audioFiles.length === 0) {
+    if (draftPhotos.length === 0 && audioFiles.length === 0) {
       pushToast({
         type: 'error',
         title: 'Add Photos or MP3 Tracks',
         description:
-          'Upload up to 10 carousel photos, one or more MP3 audio tracks, or both together.',
+          'Upload up to 10 carousel photos (vertical & landscape can be mixed), MP3 tracks, or both.',
       });
       return;
     }
 
     setUploading(true);
     try {
-      // Dynamic compression cap so even a 10-photo Carousel fits safely inside a single Firestore doc if Storage fallback triggers
       const perImageInlineCap = Math.min(
-        240_000,
-        Math.floor(680_000 / Math.max(1, imageFiles.length))
+        220_000,
+        Math.floor(660_000 / Math.max(1, draftPhotos.length))
       );
 
       const [uploadedImages, uploadedTracks] = await Promise.all([
         Promise.all(
-          imageFiles.map((file, idx) =>
+          draftPhotos.map((draft, idx) =>
             uploadUserFile({
               uid: user.uid,
               folder: 'motivation',
-              file,
+              file: draft.file,
               fileNamePrefix: `carousel_${idx + 1}`,
               maxInlineChars: perImageInlineCap,
             }).then(
               (res): StudioCarouselImage => ({
                 url: res.url,
                 storagePath: res.storagePath,
-                orientation: imageOrientation,
+                orientation: draft.orientation,
               })
             )
           )
@@ -508,45 +859,44 @@ export function MotivationPage() {
 
       const firstImg = uploadedImages[0];
       const firstAudio = uploadedTracks[0];
+      const hasV = uploadedImages.some((i) => i.orientation === 'vertical');
+      const hasL = uploadedImages.some((i) => i.orientation === 'landscape');
       const photoWord =
         uploadedImages.length > 1
-          ? `${uploadedImages.length}-Photo Carousel`
+          ? `${uploadedImages.length}-Photo ${hasV && hasL ? 'Mixed ' : ''}Carousel`
           : uploadedImages.length === 1
-            ? imageOrientation === 'vertical'
+            ? firstImg.orientation === 'vertical'
               ? 'Vertical Portrait'
               : 'Landscape Visual'
             : '';
       const audioWord =
-        uploadedTracks.length > 1
-          ? `${uploadedTracks.length} MP3 Tracks`
-          : uploadedTracks.length === 1
-            ? 'MP3 Track'
-            : '';
-
-      const defaultSubtitle = [photoWord, audioWord].filter(Boolean).join(' • ');
+        uploadedTracks.length > 0
+          ? `${uploadedTracks.length} MP3 Track${uploadedTracks.length > 1 ? 's' : ''}`
+          : '';
 
       await saveMotivationItem({
         id: createId('motiv'),
         title: title.trim(),
-        subtitle: subtitle.trim() || defaultSubtitle,
+        subtitle: subtitle.trim() || [photoWord, audioWord].filter(Boolean).join(' • '),
         quote: quote.trim(),
-        imageUrl: firstImg?.url,
-        imageStoragePath: firstImg?.storagePath,
-        imageOrientation: firstImg ? imageOrientation : undefined,
-        images: uploadedImages.length > 0 ? uploadedImages : undefined,
-        audioUrl: firstAudio?.url,
-        audioStoragePath: firstAudio?.storagePath,
-        audioTracks: uploadedTracks.length > 0 ? uploadedTracks : undefined,
+        imageUrl: firstImg?.url || '',
+        imageStoragePath: firstImg?.storagePath || '',
+        imageOrientation: firstImg?.orientation,
+        images: uploadedImages,
+        audioUrl: firstAudio?.url || '',
+        audioStoragePath: firstAudio?.storagePath || '',
+        audioTracks: uploadedTracks,
+        repeat: false,
         createdAtMs: Date.now(),
         isBuiltIn: false,
       });
 
+      draftPhotos.forEach((d) => URL.revokeObjectURL(d.previewUrl));
       setUploadOpen(false);
       setTitle('');
       setSubtitle('');
       setQuote('');
-      setImageFiles([]);
-      setImageOrientation('landscape');
+      setDraftPhotos([]);
       setAudioFiles([]);
       setTrackIndex(0);
       setAudioTrackIndex(0);
@@ -571,7 +921,7 @@ export function MotivationPage() {
           </div>
           <h1 className="text-xl font-bold text-white">Desktop-Only Immersive Studio</h1>
           <p className="text-sm text-slate-300 mt-2 leading-relaxed">
-            The Motivation Studio pairs your focus images and MP3 tracks with Web Audio API 3D WebGL visualizers and is crafted exclusively for desktop viewports (≥ 768px).
+            The Motivation Studio pairs your Carousels, wavy audio player, and G.R.I.N.D Arc Reactor visualizer exclusively on desktop viewports (≥ 768px).
           </p>
         </TiltCard>
       </div>
@@ -579,8 +929,7 @@ export function MotivationPage() {
   }
 
   const isCurrentVertical =
-    Boolean(activeSlide?.url) &&
-    (activeSlide?.orientation || currentTrack?.imageOrientation) === 'vertical';
+    Boolean(activeSlide?.url) && activeSlide.orientation === 'vertical';
 
   const enlargedPhotos = enlargedState ? getCarouselImages(enlargedState.item) : [];
   const enlargedActivePhoto = enlargedState
@@ -589,13 +938,78 @@ export function MotivationPage() {
 
   return (
     <div className="space-y-6">
+      {/* Top Floating Stop-Music Hover Dock — Appears ONLY once music is started */}
+      <AnimatePresence>
+        {hasMusicStarted && (
+          <motion.div
+            initial={{ opacity: 0, y: -24, scale: 0.94 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -20, scale: 0.94 }}
+            transition={{ type: 'spring', stiffness: 320, damping: 24 }}
+            className="sticky top-3 z-40 flex justify-center pointer-events-none"
+          >
+            <motion.div
+              whileHover={{ scale: 1.025, y: -1 }}
+              className="pointer-events-auto obsidian-glass-elevated specular-border rounded-full pl-4 pr-2.5 py-2 flex items-center gap-4 border border-accent-cyan/45 shadow-[0_12px_40px_rgba(0,0,0,0.85),0_0_24px_rgba(0,240,255,0.25)] backdrop-blur-2xl"
+            >
+              <div className="flex items-center gap-2.5">
+                <span className="flex items-end gap-[2px] h-4">
+                  {[0, 1, 2, 3].map((b) => (
+                    <motion.span
+                      key={b}
+                      animate={
+                        isPlaying
+                          ? { height: ['25%', '100%', '40%', '90%', '30%'] }
+                          : { height: '30%' }
+                      }
+                      transition={{
+                        duration: 0.9 + b * 0.14,
+                        repeat: Infinity,
+                        ease: 'easeInOut',
+                      }}
+                      className="w-[3px] rounded-full bg-gradient-to-t from-accent-amber to-accent-cyan"
+                    />
+                  ))}
+                </span>
+                <div className="max-w-[260px] truncate text-xs">
+                  <span className="text-slate-400 font-mono mr-1.5">
+                    {isPlaying ? 'NOW PLAYING:' : 'PAUSED:'}
+                  </span>
+                  <span className="font-semibold text-white">
+                    {activeAudio?.title || currentTrack?.title}
+                  </span>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => void togglePlay()}
+                className="px-3 py-1 rounded-full bg-white/10 hover:bg-white/20 text-[11px] font-semibold text-white transition-colors"
+              >
+                {isPlaying ? 'Pause' : 'Resume'}
+              </button>
+
+              <button
+                type="button"
+                onClick={stopAllMusic}
+                className="inline-flex items-center gap-1.5 rounded-full bg-accent-crimson/90 hover:bg-accent-crimson px-3.5 py-1.5 text-xs font-bold text-white shadow-[0_0_18px_rgba(239,68,68,0.45)] transition-all"
+              >
+                <Square className="w-3 h-3 fill-current" />
+                Stop All Music
+              </button>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Header */}
       <div className="flex items-center justify-between gap-4">
         <div>
-          <h1 className="text-3xl font-bold tracking-tight text-white">
+          <h1 className="font-montega text-3xl lg:text-4xl font-bold tracking-wide bg-gradient-to-r from-white via-amber-100 to-accent-cyan bg-clip-text text-transparent">
             Motivation Studio
           </h1>
-          <p className="text-sm text-slate-400 mt-1">
-            Photo series carousels (up to 10 photos • 15s slideshow while MP3 plays), sequential MP3 queue, and enlargeable view.
+          <p className="font-elegant italic text-base text-slate-300 mt-1">
+            Mixed Landscape &amp; Vertical Carousels, Wavy Reactor Audio &amp; Focus Flow
           </p>
         </div>
         <MagneticButton
@@ -604,22 +1018,26 @@ export function MotivationPage() {
           onClick={() => setUploadOpen(true)}
         >
           <Plus className="w-4 h-4" />
-          Add Carousel / MP3
+          New Carousel / MP3
         </MagneticButton>
       </div>
 
-      {/* Empty State when user hasn't added any Studio items yet */}
+      {/* Empty State */}
       {!currentTrack ? (
         <TiltCard className="p-12 text-center spotlight-amber">
-          <div className="max-w-md mx-auto space-y-4">
-            <div className="w-16 h-16 mx-auto rounded-2xl bg-amber-500/15 border border-amber-400/40 flex items-center justify-center shadow-[0_0_28px_rgba(245,158,11,0.25)]">
-              <Headphones className="w-8 h-8 text-accent-amber" />
+          <div className="max-w-lg mx-auto space-y-4">
+            <div className="w-16 h-16 mx-auto rounded-full overflow-hidden border-2 border-amber-400/60 shadow-[0_0_28px_rgba(245,158,11,0.35)]">
+              <img
+                src="/images/logo.png"
+                alt="G.R.I.N.D"
+                className="w-full h-full object-cover scale-[1.12]"
+              />
             </div>
-            <h2 className="text-2xl font-bold text-white">
-              Your Motivation Studio Is Ready
+            <h2 className="font-montega text-2xl font-bold text-white">
+              Build Your Motivation Carousels
             </h2>
             <p className="text-sm text-slate-300 leading-relaxed">
-              Create a Carousel with up to 10 photos in series, attach MP3 tracks, and play through every Carousel one by one with automatic 15-second photo transitions.
+              Combine up to 10 photos (Landscape &amp; Vertical together in the same carousel) with MP3 audio tracks, 15-second auto-slideshows, per-carousel Repeat locks, and the animated G.R.I.N.D Arc Reactor.
             </p>
             <div className="pt-2">
               <MagneticButton
@@ -628,52 +1046,62 @@ export function MotivationPage() {
                 onClick={() => setUploadOpen(true)}
               >
                 <Upload className="w-4 h-4" />
-                Create First Carousel or MP3
+                Create First Carousel
               </MagneticButton>
             </div>
           </div>
         </TiltCard>
       ) : (
         <>
-          {/* Main Carousel Stage (15-second photo slideshow synced with active MP3) */}
-          <div className="relative rounded-3xl overflow-hidden obsidian-glass-elevated specular-border min-h-[540px] flex flex-col justify-between spotlight-warm-horizon">
-            {activeSlide?.url ? (
-              <AnimatePresence mode="wait">
+          {/* Main Dynamic Stage — Morphs cleanly per active slide orientation (Vertical vs Landscape) */}
+          <motion.div
+            layout
+            className="relative rounded-3xl overflow-hidden obsidian-glass-elevated specular-border min-h-[540px] flex flex-col justify-between spotlight-warm-horizon"
+          >
+            {/* Dynamic Backdrop Layer */}
+            <AnimatePresence mode="wait">
+              {activeSlide?.url ? (
                 <motion.img
                   key={`${currentTrack.id}-${slideIndex}-${activeSlide.url}`}
                   src={activeSlide.url}
                   alt={currentTrack.title}
-                  initial={{ opacity: 0.35, scale: 1.03 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  exit={{ opacity: 0.25 }}
-                  transition={{ duration: 0.7, ease: 'easeOut' }}
+                  initial={{ opacity: 0, scale: 1.05 }}
+                  animate={{ opacity: isCurrentVertical ? 0.35 : 0.92, scale: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.75, ease: [0.22, 1, 0.36, 1] }}
                   className={`absolute inset-0 w-full h-full object-cover ${
-                    isCurrentVertical ? 'blur-2xl opacity-35 scale-110' : ''
+                    isCurrentVertical ? 'blur-2xl scale-110' : ''
                   }`}
                 />
-              </AnimatePresence>
-            ) : (
-              <div
-                aria-hidden="true"
-                className="absolute inset-0 bg-[radial-gradient(circle_at_70%_40%,rgba(0,240,255,0.18),transparent_48%),radial-gradient(circle_at_25%_75%,rgba(245,158,11,0.2),transparent_55%)]"
-              />
-            )}
+              ) : (
+                <motion.div
+                  key="ambient-void"
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  className="absolute inset-0 bg-[radial-gradient(circle_at_70%_40%,rgba(0,240,255,0.18),transparent_48%),radial-gradient(circle_at_25%_75%,rgba(245,158,11,0.2),transparent_55%)]"
+                />
+              )}
+            </AnimatePresence>
             <div className="absolute inset-0 bg-gradient-to-t from-[#07090F] via-[#07090F]/55 to-[#07090F]/45" />
 
-            {/* 15s Slideshow Progress Hairline when Carousel has 2+ photos & MP3 is playing */}
+            {/* 15s Slideshow Progress Hairline */}
             {currentImages.length > 1 && isPlaying && activeAudio && (
               <div className="relative z-20 h-1 w-full bg-white/10">
                 <div
-                  className="h-full bg-gradient-to-r from-accent-amber to-accent-cyan transition-[width] duration-200"
+                  className="h-full bg-gradient-to-r from-accent-amber via-accent-cyan to-white transition-[width] duration-200"
                   style={{ width: `${slideProgressPct}%` }}
                 />
               </div>
             )}
 
-            <div className="relative z-10 flex-1 grid grid-cols-12 items-center p-8 gap-6">
-              <div className={`${isCurrentVertical ? 'col-span-5' : 'col-span-6'} space-y-4`}>
+            {/* Dynamic Stage Grid: Adjusts automatically for Vertical (9:16) vs Landscape (16:9) */}
+            <div className="relative z-10 flex-1 grid grid-cols-12 items-center p-7 lg:p-8 gap-6">
+              <motion.div
+                layout
+                className={`${isCurrentVertical ? 'col-span-5' : 'col-span-6'} space-y-4`}
+              >
                 <div className="flex flex-wrap items-center gap-2">
-                  <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full obsidian-glass text-xs font-mono text-accent-amber">
+                  <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full obsidian-glass text-xs font-mono text-accent-amber border border-amber-400/30">
                     {currentImages.length > 1 ? (
                       <Layers className="w-3.5 h-3.5" />
                     ) : activeAudio ? (
@@ -682,17 +1110,31 @@ export function MotivationPage() {
                       <ImageIcon className="w-3.5 h-3.5" />
                     )}
                     {currentImages.length > 1
-                      ? `CAROUSEL ${slideIndex + 1}/${currentImages.length}${
-                          isPlaying && activeAudio ? ` • 15s (${slideCountdownSec}s)` : ' • 15s SLIDESHOW'
+                      ? `SLIDE ${slideIndex + 1}/${currentImages.length}${
+                          isPlaying && activeAudio
+                            ? ` • 15s (${slideCountdownSec}s)`
+                            : ' • 15s AUTO'
                         }`
-                      : activeSlide && activeAudio
-                        ? 'PAIRED IMAGE + MP3'
-                        : activeAudio
-                          ? 'MP3 AUDIO TRACK'
-                          : isCurrentVertical
-                            ? 'VERTICAL PORTRAIT (9:16)'
-                            : 'LANDSCAPE BACKDROP (16:9)'}
+                      : activeSlide
+                        ? isCurrentVertical
+                          ? 'VERTICAL PORTRAIT (9:16)'
+                          : 'LANDSCAPE VIEW (16:9)'
+                        : 'MP3 AUDIO TRACK'}
                   </div>
+
+                  {activeSlide && (
+                    <span className="px-2.5 py-1 rounded-full bg-black/50 border border-white/15 text-[10px] font-mono text-slate-300">
+                      {isCurrentVertical ? '9:16 Frame' : '16:9 Wide'}
+                    </span>
+                  )}
+
+                  {currentTrack.repeat && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-accent-cyan/20 border border-accent-cyan/60 text-[11px] font-semibold text-accent-cyan">
+                      <Repeat className="w-3 h-3" />
+                      Repeat Locked
+                    </span>
+                  )}
+
                   {activeSlide && (
                     <button
                       type="button"
@@ -702,42 +1144,47 @@ export function MotivationPage() {
                       className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full obsidian-glass hover:border-accent-cyan/60 text-xs font-semibold text-white transition-all"
                     >
                       <Maximize2 className="w-3.5 h-3.5 text-accent-cyan" />
-                      Enlarge View
+                      Enlarge
                     </button>
                   )}
                 </div>
 
-                <h2 className="text-4xl font-extrabold text-white tracking-tight">
+                <h2 className="font-montega text-3xl lg:text-4xl font-bold text-white tracking-wide leading-tight drop-shadow-[0_4px_20px_rgba(0,0,0,0.85)]">
                   {currentTrack.title}
                 </h2>
+
                 {activeAudio && (
-                  <p className="text-xs font-mono text-amber-200/90 flex items-center gap-1.5">
-                    <Music className="w-3.5 h-3.5 text-accent-amber" />
-                    Now Loaded: {activeAudio.title}
-                    {currentAudioTracks.length > 1
-                      ? ` (${audioTrackIndex + 1} of ${currentAudioTracks.length} tracks)`
-                      : ''}
+                  <p className="text-xs font-mono text-amber-200/95 flex items-center gap-2">
+                    <Music className="w-3.5 h-3.5 text-accent-amber shrink-0" />
+                    <span className="truncate">
+                      {activeAudio.title}
+                      {currentAudioTracks.length > 1
+                        ? ` (${audioTrackIndex + 1} of ${currentAudioTracks.length})`
+                        : ''}
+                    </span>
                   </p>
                 )}
+
                 {currentTrack.subtitle && (
-                  <p className="text-sm font-medium text-accent-cyan/90">
+                  <p className="font-elegant italic text-lg text-accent-cyan/95">
                     {currentTrack.subtitle}
                   </p>
                 )}
+
                 {currentTrack.quote && (
-                  <blockquote className="text-lg text-slate-200 italic border-l-2 border-accent-amber/70 pl-4 max-w-lg leading-relaxed">
-                    “{currentTrack.quote}”
+                  <blockquote className="font-luxena text-lg lg:text-xl text-slate-100 border-l-2 border-accent-amber/80 pl-4 max-w-lg leading-relaxed drop-shadow">
+                    &ldquo;{currentTrack.quote}&rdquo;
                   </blockquote>
                 )}
 
-                {/* Carousel Slide Dots & Manual Controls (when series has 2+ photos) */}
+                {/* Carousel Slide Dots & Arrows */}
                 {currentImages.length > 1 && (
-                  <div className="pt-2 flex flex-wrap items-center gap-2">
+                  <div className="pt-1 flex flex-wrap items-center gap-2">
                     <button
                       type="button"
                       onClick={() => stepSlide(-1)}
                       aria-label="Previous slide"
-                      className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white border border-white/10"
+                      className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white border border-white/15 transition-colors"
                     >
                       <ChevronLeft className="w-4 h-4" />
                     </button>
@@ -752,10 +1199,10 @@ export function MotivationPage() {
                             setSlideCountdownSec(15);
                             setSlideIndex(sIdx);
                           }}
-                          title={`Photo ${sIdx + 1}`}
+                          title={`Photo ${sIdx + 1} (${img.orientation})`}
                           className={`h-2 rounded-full transition-all ${
                             sIdx === slideIndex
-                              ? 'w-7 bg-accent-amber shadow-[0_0_10px_rgba(245,158,11,0.7)]'
+                              ? 'w-7 bg-gradient-to-r from-accent-amber to-accent-cyan shadow-[0_0_10px_rgba(0,240,255,0.65)]'
                               : 'w-2 bg-white/30 hover:bg-white/60'
                           }`}
                         />
@@ -765,51 +1212,73 @@ export function MotivationPage() {
                       type="button"
                       onClick={() => stepSlide(1)}
                       aria-label="Next slide"
-                      className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white border border-white/10"
+                      className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white border border-white/15 transition-colors"
                     >
                       <ChevronRight className="w-4 h-4" />
                     </button>
                   </div>
                 )}
-              </div>
 
+                {/* Quick Edit Current Carousel Button */}
+                <div className="pt-1 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setManagingId(currentTrack.id)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] border border-white/15 text-xs font-semibold text-slate-200 transition-colors"
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5 text-accent-cyan" />
+                    Add / Delete Photos &amp; MP3s
+                  </button>
+                </div>
+              </motion.div>
+
+              {/* Right Side: Adapts seamlessly between Vertical Portrait Showcase + Arc Reactor vs Landscape Arc Reactor */}
               {isCurrentVertical && activeSlide ? (
-                <div className="col-span-7 flex items-center justify-center gap-6">
-                  <div
+                <motion.div
+                  layout
+                  className="col-span-7 flex items-center justify-center gap-6"
+                >
+                  <motion.div
+                    key={activeSlide.url}
+                    initial={{ opacity: 0, y: 14, scale: 0.94 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    transition={{ type: 'spring', stiffness: 220, damping: 22 }}
+                    whileHover={{ scale: 1.02 }}
                     onClick={() =>
                       setEnlargedState({ item: currentTrack, index: slideIndex })
                     }
-                    title="Click to enlarge vertical view"
-                    className="cursor-pointer group relative aspect-[9/16] h-[360px] rounded-3xl overflow-hidden border-2 border-white/20 shadow-[0_24px_60px_rgba(0,0,0,0.85)] bg-black/50 shrink-0"
+                    title="Click to enlarge vertical portrait"
+                    className="cursor-pointer group relative aspect-[9/16] h-[360px] rounded-3xl overflow-hidden border-2 border-white/25 shadow-[0_24px_60px_rgba(0,0,0,0.85),0_0_28px_rgba(0,240,255,0.18)] bg-black/50 shrink-0"
                   >
                     <img
                       src={activeSlide.url}
                       alt={currentTrack.title}
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
                     />
-                    <div className="absolute bottom-3 right-3 px-2.5 py-1 rounded-full bg-black/70 backdrop-blur-md border border-white/20 text-[10px] font-semibold text-white flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                    <div className="absolute bottom-3 right-3 px-2.5 py-1 rounded-full bg-black/75 backdrop-blur-md border border-white/20 text-[10px] font-semibold text-white flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
                       <Maximize2 className="w-3 h-3 text-accent-cyan" />
                       Enlarge
                     </div>
-                  </div>
-                  <div className="flex-1 h-72">
+                  </motion.div>
+                  <div className="flex-1 h-80">
                     <AudioVisualizer3D
                       analyser={analyserRef.current}
                       isPlaying={isPlaying}
                     />
                   </div>
-                </div>
+                </motion.div>
               ) : (
-                <div className="col-span-6 h-80">
+                <motion.div layout className="col-span-6 h-80">
                   <AudioVisualizer3D
                     analyser={analyserRef.current}
                     isPlaying={isPlaying}
                   />
-                </div>
+                </motion.div>
               )}
             </div>
 
-            <div className="relative z-10 p-6 border-t border-white/10 obsidian-glass-elevated">
+            {/* Wavy Music Player Dock */}
+            <div className="relative z-10 p-5 lg:p-6 border-t border-white/10 obsidian-glass-elevated">
               <audio
                 ref={audioRef}
                 src={resolvedAudioUrl || undefined}
@@ -825,13 +1294,13 @@ export function MotivationPage() {
                 onEnded={handleAudioEnded}
               />
 
-              <div className="flex items-center gap-4">
+              <div className="flex items-center gap-3.5">
                 <button
                   type="button"
                   disabled={motivationMedia.length <= 1}
                   onClick={() => switchTrack(trackIndex - 1, 0, isPlaying)}
                   aria-label="Previous carousel"
-                  className="p-2.5 rounded-xl bg-white/5 hover:bg-white/10 text-slate-200 disabled:opacity-35"
+                  className="p-2.5 rounded-xl bg-white/5 hover:bg-white/10 text-slate-200 disabled:opacity-35 transition-colors"
                 >
                   <SkipBack className="w-4 h-4" />
                 </button>
@@ -839,7 +1308,7 @@ export function MotivationPage() {
                 {activeAudio?.url ? (
                   <MagneticButton
                     variant="amber"
-                    className="w-12 h-12 rounded-full p-0"
+                    className="w-12 h-12 rounded-full p-0 shadow-[0_0_24px_rgba(245,158,11,0.45)]"
                     onClick={() => void togglePlay()}
                   >
                     {isPlaying ? (
@@ -860,31 +1329,54 @@ export function MotivationPage() {
                   disabled={motivationMedia.length <= 1}
                   onClick={() => switchTrack(trackIndex + 1, 0, isPlaying)}
                   aria-label="Next carousel"
-                  className="p-2.5 rounded-xl bg-white/5 hover:bg-white/10 text-slate-200 disabled:opacity-35"
+                  className="p-2.5 rounded-xl bg-white/5 hover:bg-white/10 text-slate-200 disabled:opacity-35 transition-colors"
                 >
                   <SkipForward className="w-4 h-4" />
                 </button>
 
-                <div className="flex-1 flex items-center gap-3">
-                  <span className="font-mono text-xs text-slate-400 w-16 text-right">
+                {/* Per-Carousel Repeat Button */}
+                <button
+                  type="button"
+                  disabled={!activeAudio?.url}
+                  onClick={() => void toggleRepeatCarousel(currentTrack)}
+                  title={
+                    currentTrack.repeat
+                      ? 'Repeat ON: Repeating this carousel only'
+                      : 'Repeat OFF: Will advance to next carousel'
+                  }
+                  className={`px-3 py-2 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition-all disabled:opacity-35 ${
+                    currentTrack.repeat
+                      ? 'bg-accent-cyan/20 border-accent-cyan text-accent-cyan shadow-[0_0_16px_rgba(0,240,255,0.28)]'
+                      : 'bg-white/5 border-white/10 text-slate-300 hover:text-white'
+                  }`}
+                >
+                  <Repeat className="w-3.5 h-3.5" />
+                  <span className="hidden xl:inline">
+                    {currentTrack.repeat ? 'Repeat: ON' : 'Repeat'}
+                  </span>
+                </button>
+
+                {/* Time + Animated Wavy Progress Scrubber */}
+                <div className="flex-1 flex items-center gap-3 min-w-0">
+                  <span className="font-mono text-xs text-slate-300 w-12 text-right tabular-nums">
                     {activeAudio?.url
                       ? formatDurationHMS(currentTime).slice(3)
                       : '—'}
                   </span>
-                  <input
-                    type="range"
-                    min={0}
-                    max={duration || 100}
+
+                  <WaveformScrubber
+                    currentTime={currentTime}
+                    duration={duration}
+                    isPlaying={isPlaying}
                     disabled={!activeAudio?.url}
-                    value={currentTime}
-                    onChange={(e) => {
-                      const val = Number(e.target.value);
-                      if (audioRef.current) audioRef.current.currentTime = val;
-                      setCurrentTime(val);
+                    analyser={analyserRef.current}
+                    onSeek={(nextSec) => {
+                      if (audioRef.current) audioRef.current.currentTime = nextSec;
+                      setCurrentTime(nextSec);
                     }}
-                    className="flex-1 accent-[#F59E0B] cursor-pointer disabled:opacity-35"
                   />
-                  <span className="font-mono text-xs text-slate-400 w-16">
+
+                  <span className="font-mono text-xs text-slate-400 w-12 tabular-nums">
                     {activeAudio?.url
                       ? formatDurationHMS(duration).slice(3)
                       : 'VISUAL'}
@@ -892,8 +1384,8 @@ export function MotivationPage() {
                 </div>
 
                 {activeAudio?.url && (
-                  <div className="flex items-center gap-2 w-32">
-                    <Volume2 className="w-4 h-4 text-slate-400" />
+                  <div className="flex items-center gap-2 w-28">
+                    <Volume2 className="w-4 h-4 text-slate-400 shrink-0" />
                     <input
                       type="range"
                       min={0}
@@ -907,21 +1399,23 @@ export function MotivationPage() {
                 )}
               </div>
             </div>
-          </div>
+          </motion.div>
 
-          {/* Bunch of MP3s Directly Under Carousel — Click Any to Play One by One Across Carousels, Stops at Final Track */}
+          {/* MP3 Playlist Queue Directly Under Carousel */}
           {flatMp3Queue.length > 0 && (
             <TiltCard className="p-5 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
                   <ListMusic className="w-4 h-4 text-accent-amber" />
-                  <h3 className="text-sm font-bold text-white">
+                  <h3 className="font-montega text-base font-bold text-white">
                     MP3 Playlist Queue ({flatMp3Queue.length} track
                     {flatMp3Queue.length === 1 ? '' : 's'})
                   </h3>
                 </div>
                 <span className="text-[11px] font-mono text-slate-400">
-                  Click any MP3 to play • Advances to next Carousel automatically • Stops after final MP3
+                  {currentTrack.repeat
+                    ? `Repeat Locked on "${currentTrack.title}" • Will not advance`
+                    : 'Click any MP3 to play • Advances carousel by carousel • Stops after final track'}
                 </span>
               </div>
 
@@ -937,7 +1431,7 @@ export function MotivationPage() {
                       onClick={() => selectMp3FromQueue(entry)}
                       className={`text-left rounded-2xl px-3.5 py-2.5 border transition-all flex items-center gap-3 ${
                         isActiveEntry
-                          ? 'bg-amber-500/15 border-amber-400/70 shadow-[0_0_18px_rgba(245,158,11,0.2)]'
+                          ? 'bg-gradient-to-r from-amber-500/20 to-cyan-500/15 border-amber-400/75 shadow-[0_0_20px_rgba(245,158,11,0.22)]'
                           : 'bg-white/[0.03] hover:bg-white/[0.07] border-white/10'
                       }`}
                     >
@@ -976,24 +1470,15 @@ export function MotivationPage() {
             </TiltCard>
           )}
 
-          {/* Segregated Gallery Filter Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+          {/* Grid Filter Header */}
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
             <div className="flex flex-wrap items-center gap-2">
               {(
                 [
-                  { id: 'all', label: `All (${motivationMedia.length})` },
-                  {
-                    id: 'landscape',
-                    label: `Landscape 16:9 (${segregated.landscape.length})`,
-                  },
-                  {
-                    id: 'vertical',
-                    label: `Vertical 9:16 (${segregated.vertical.length})`,
-                  },
-                  {
-                    id: 'audio',
-                    label: `Audio Only (${segregated.audioOnly.length})`,
-                  },
+                  { id: 'all', label: `All Carousels (${motivationMedia.length})` },
+                  { id: 'photo_carousels', label: 'Photo Series' },
+                  { id: 'has_mp3', label: 'With MP3 Audio' },
+                  { id: 'mixed', label: 'Mixed Landscape + Vertical' },
                 ] as const
               ).map((pill) => (
                 <button
@@ -1010,265 +1495,307 @@ export function MotivationPage() {
                 </button>
               ))}
             </div>
-            <span className="text-[11px] font-mono text-slate-500">
-              Click any card to focus • Click Enlarge to inspect full series
+            <span className="text-[11px] font-mono text-slate-400">
+              Showing {filteredCarousels.length} carousel
+              {filteredCarousels.length === 1 ? '' : 's'} in 2-column Grid
             </span>
           </div>
 
-          {/* Section 1: Landscape Gallery (16:9 Widescreen Cards) */}
-          {(studioFilter === 'all' || studioFilter === 'landscape') &&
-            segregated.landscape.length > 0 && (
-              <div className="space-y-3">
-                <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-wider text-slate-300">
-                  <Monitor className="w-4 h-4 text-accent-cyan" />
-                  <span>Landscape Carousels &amp; Backdrops (16:9)</span>
-                </div>
-                <div className="grid grid-cols-3 gap-4">
-                  {segregated.landscape.map(({ item, index }) => {
-                    const photos = getCarouselImages(item);
-                    const tracks = getCarouselAudioTracks(item);
-                    return (
-                      <TiltCard
-                        key={item.id}
-                        className={`p-3.5 cursor-pointer transition-colors ${
-                          index === trackIndex ? 'border-accent-amber/70' : ''
-                        }`}
-                      >
-                        <div onClick={() => switchTrack(index)} className="space-y-3">
-                          <div className="relative aspect-video w-full rounded-xl overflow-hidden border border-white/10 bg-black/50 group">
-                            <img
-                              src={photos[0]?.url || item.imageUrl}
-                              alt={item.title}
-                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                            />
-                            {photos.length > 1 && (
-                              <span className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-black/75 border border-amber-400/50 text-[10px] font-mono text-amber-200 flex items-center gap-1">
-                                <Layers className="w-3 h-3" />
-                                {photos.length} photos
-                              </span>
-                            )}
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setEnlargedState({ item, index: 0 });
-                              }}
-                              aria-label="Enlarge landscape image"
-                              className="absolute top-2 right-2 px-2.5 py-1 rounded-full bg-black/75 border border-white/20 text-[10px] font-semibold text-white flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity hover:border-accent-cyan"
-                            >
-                              <Maximize2 className="w-3 h-3 text-accent-cyan" />
-                              Enlarge
-                            </button>
-                          </div>
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="min-w-0">
-                              <div className="text-sm font-bold text-white truncate">
-                                {item.title}
-                              </div>
-                              <div className="text-[11px] text-slate-400 truncate">
-                                {photos.length > 1
-                                  ? `${photos.length}-Photo Carousel`
-                                  : 'Landscape Visual'}
-                                {tracks.length > 0 ? ` • ${tracks.length} MP3` : ''}
-                              </div>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void deleteMotivationItem(item);
-                              }}
-                              aria-label="Delete scene"
-                              className="p-1.5 text-slate-500 hover:text-accent-crimson shrink-0"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          </div>
-                        </div>
-                      </TiltCard>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
+          {/* 2-Column Carousel Grid — Always displays at least 2 Carousels side by side with inline +Photo, +MP3, Repeat & Delete */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            {filteredCarousels.map(({ item, index }) => {
+              const photos = getCarouselImages(item);
+              const tracks = getCarouselAudioTracks(item);
+              const isSelected = index === trackIndex;
+              const isBusy = busyCarouselId === item.id;
+              const coverPhoto =
+                (isSelected ? activeSlide : photos[0]) || photos[0] || null;
+              const isCoverVertical = coverPhoto?.orientation === 'vertical';
 
-          {/* Section 2: Vertical Gallery (9:16 Portrait Cards) */}
-          {(studioFilter === 'all' || studioFilter === 'vertical') &&
-            segregated.vertical.length > 0 && (
-              <div className="space-y-3">
-                <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-wider text-slate-300">
-                  <Smartphone className="w-4 h-4 text-accent-amber" />
-                  <span>Vertical Carousels &amp; Portraits (9:16)</span>
-                </div>
-                <div className="grid grid-cols-4 lg:grid-cols-5 gap-4">
-                  {segregated.vertical.map(({ item, index }) => {
-                    const photos = getCarouselImages(item);
-                    const tracks = getCarouselAudioTracks(item);
-                    return (
-                      <TiltCard
-                        key={item.id}
-                        className={`p-3 cursor-pointer transition-colors ${
-                          index === trackIndex ? 'border-accent-amber/70' : ''
-                        }`}
-                      >
-                        <div onClick={() => switchTrack(index)} className="space-y-2.5">
-                          <div className="relative aspect-[9/16] w-full rounded-2xl overflow-hidden border border-white/10 bg-black/60 group">
-                            <img
-                              src={photos[0]?.url || item.imageUrl}
-                              alt={item.title}
-                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                            />
-                            {photos.length > 1 && (
-                              <span className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-black/75 border border-amber-400/50 text-[10px] font-mono text-amber-200 flex items-center gap-1">
-                                <Layers className="w-3 h-3" />
-                                {photos.length}
-                              </span>
-                            )}
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setEnlargedState({ item, index: 0 });
-                              }}
-                              aria-label="Enlarge vertical image"
-                              className="absolute top-2 right-2 px-2.5 py-1 rounded-full bg-black/75 border border-white/20 text-[10px] font-semibold text-white flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity hover:border-accent-cyan"
-                            >
-                              <Maximize2 className="w-3 h-3 text-accent-cyan" />
-                              Enlarge
-                            </button>
-                          </div>
-                          <div className="flex items-center justify-between gap-1.5">
-                            <div className="min-w-0">
-                              <div className="text-xs font-bold text-white truncate">
-                                {item.title}
-                              </div>
-                              <div className="text-[10px] text-slate-400 truncate">
-                                {photos.length > 1
-                                  ? `${photos.length} Photos`
-                                  : 'Vertical Visual'}
-                                {tracks.length > 0 ? ` • ${tracks.length} MP3` : ''}
-                              </div>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void deleteMotivationItem(item);
-                              }}
-                              aria-label="Delete scene"
-                              className="p-1 text-slate-500 hover:text-accent-crimson shrink-0"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </div>
-                      </TiltCard>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
+              return (
+                <TiltCard
+                  key={item.id}
+                  className={`p-5 flex flex-col justify-between gap-4 transition-all ${
+                    isSelected
+                      ? 'border-accent-amber/80 shadow-[0_0_30px_rgba(245,158,11,0.18)]'
+                      : 'border-white/10'
+                  }`}
+                >
+                  {/* Card Top Header */}
+                  <div className="flex items-start justify-between gap-3">
+                    <div
+                      onClick={() => switchTrack(index, 0, tracks.length > 0)}
+                      className="cursor-pointer min-w-0 flex-1"
+                    >
+                      <div className="flex flex-wrap items-center gap-2 mb-1">
+                        <span className="px-2 py-0.5 rounded-full bg-white/10 text-[10px] font-mono text-slate-300">
+                          #{index + 1}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/35 text-[10px] font-mono text-amber-200">
+                          {photos.length}/10 Photos
+                        </span>
+                        <span className="px-2 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-400/35 text-[10px] font-mono text-cyan-200">
+                          {tracks.length} MP3
+                        </span>
+                        {item.repeat && (
+                          <span className="px-2 py-0.5 rounded-full bg-accent-cyan/25 border border-accent-cyan/60 text-[10px] font-semibold text-accent-cyan flex items-center gap-1">
+                            <Repeat className="w-2.5 h-2.5" />
+                            Repeat
+                          </span>
+                        )}
+                      </div>
+                      <h3 className="font-montega text-xl font-bold text-white truncate">
+                        {item.title}
+                      </h3>
+                      {item.subtitle && (
+                        <p className="font-elegant italic text-sm text-slate-300 truncate">
+                          {item.subtitle}
+                        </p>
+                      )}
+                    </div>
 
-          {/* Section 3: Audio-Only Tracks */}
-          {(studioFilter === 'all' || studioFilter === 'audio') &&
-            segregated.audioOnly.length > 0 && (
-              <div className="space-y-3">
-                <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-wider text-slate-300">
-                  <Music className="w-4 h-4 text-accent-cyan" />
-                  <span>Audio-Only Tracks (MP3)</span>
-                </div>
-                <div className="grid grid-cols-3 gap-4">
-                  {segregated.audioOnly.map(({ item, index }) => {
-                    const tracks = getCarouselAudioTracks(item);
-                    return (
-                      <TiltCard
-                        key={item.id}
-                        className={`p-4 cursor-pointer transition-colors ${
-                          index === trackIndex ? 'border-accent-cyan/70' : ''
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => void toggleRepeatCarousel(item)}
+                        title={
+                          item.repeat
+                            ? 'Repeat ON (repeats this carousel only)'
+                            : 'Repeat this carousel only'
+                        }
+                        className={`p-2 rounded-xl border transition-all ${
+                          item.repeat
+                            ? 'bg-accent-cyan/20 border-accent-cyan text-accent-cyan'
+                            : 'bg-white/5 border-white/10 text-slate-400 hover:text-white'
                         }`}
                       >
-                        <div
-                          onClick={() => switchTrack(index)}
-                          className="flex items-center gap-3"
+                        <Repeat className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setManagingId(item.id)}
+                        title="Manage photos & MP3s in this carousel"
+                        className="p-2 rounded-xl bg-white/5 hover:bg-white/15 border border-white/10 text-slate-200 transition-colors"
+                      >
+                        <SlidersHorizontal className="w-4 h-4 text-accent-cyan" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void deleteMotivationItem(item)}
+                        title="Delete entire carousel"
+                        className="p-2 rounded-xl bg-white/5 hover:bg-accent-crimson/20 border border-white/10 text-slate-400 hover:text-accent-crimson transition-colors"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Card Interactive Visual Preview (auto-fits both Landscape and Vertical cleanly!) */}
+                  <div
+                    onClick={() => switchTrack(index, 0, tracks.length > 0)}
+                    className="cursor-pointer relative aspect-video w-full rounded-2xl overflow-hidden border border-white/15 bg-black/70 group"
+                  >
+                    {coverPhoto ? (
+                      <>
+                        {isCoverVertical ? (
+                          <>
+                            <img
+                              src={coverPhoto.url}
+                              alt=""
+                              aria-hidden="true"
+                              className="absolute inset-0 w-full h-full object-cover blur-xl opacity-40 scale-110"
+                            />
+                            <div className="relative z-10 w-full h-full flex items-center justify-center p-2">
+                              <img
+                                src={coverPhoto.url}
+                                alt={item.title}
+                                className="h-full aspect-[9/16] object-cover rounded-xl border border-white/25 shadow-2xl group-hover:scale-105 transition-transform duration-300"
+                              />
+                            </div>
+                          </>
+                        ) : (
+                          <img
+                            src={coverPhoto.url}
+                            alt={item.title}
+                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                          />
+                        )}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setEnlargedState({
+                              item,
+                              index: isSelected ? slideIndex : 0,
+                            });
+                          }}
+                          className="absolute top-2.5 right-2.5 z-20 px-2.5 py-1 rounded-full bg-black/75 border border-white/20 text-[10px] font-semibold text-white flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity hover:border-accent-cyan"
                         >
-                          <div className="w-12 h-12 rounded-xl bg-accent-cyan/10 border border-accent-cyan/35 flex items-center justify-center shrink-0">
-                            <Music className="w-5 h-5 text-accent-cyan" />
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <div className="text-sm font-bold text-white truncate">
-                              {item.title}
-                            </div>
-                            <div className="text-xs text-slate-400 truncate">
-                              {tracks.length > 1
-                                ? `${tracks.length} MP3 Tracks`
-                                : 'MP3 Audio Only'}
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void deleteMotivationItem(item);
-                            }}
-                            aria-label="Delete track"
-                            className="p-1.5 text-slate-500 hover:text-accent-crimson"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </TiltCard>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
+                          <Maximize2 className="w-3 h-3 text-accent-cyan" />
+                          Enlarge
+                        </button>
+                      </>
+                    ) : (
+                      <div className="w-full h-full flex flex-col items-center justify-center gap-2 bg-[radial-gradient(circle_at_center,rgba(0,240,255,0.16),transparent_65%)]">
+                        <Music className="w-8 h-8 text-accent-cyan" />
+                        <span className="text-xs font-mono text-slate-300">
+                          Audio-Only Series
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Mini Thumbnail Strip inside Card (click photo to focus slide, or click × inside Manage) */}
+                  {photos.length > 0 && (
+                    <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                      {photos.map((photo, pIdx) => (
+                        <button
+                          key={`${photo.storagePath}-${pIdx}`}
+                          type="button"
+                          onClick={() => {
+                            setTrackIndex(index);
+                            setSlideIndex(pIdx);
+                          }}
+                          title={`Photo ${pIdx + 1} (${photo.orientation})`}
+                          className={`relative shrink-0 h-11 rounded-lg overflow-hidden border transition-all ${
+                            photo.orientation === 'vertical' ? 'w-7' : 'w-16'
+                          } ${
+                            isSelected && slideIndex === pIdx
+                              ? 'border-accent-amber ring-2 ring-accent-amber/40'
+                              : 'border-white/15 opacity-75 hover:opacity-100'
+                          }`}
+                        >
+                          <img
+                            src={photo.url}
+                            alt={`Thumb ${pIdx + 1}`}
+                            className="w-full h-full object-cover"
+                          />
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Per-Carousel Quick Actions: Play, + Photo, + MP3 */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-white/10">
+                    <button
+                      type="button"
+                      disabled={tracks.length === 0}
+                      onClick={() => {
+                        if (isSelected && activeAudio) {
+                          void togglePlay();
+                        } else if (tracks.length > 0) {
+                          switchTrack(index, 0, true);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/45 px-3 py-1.5 text-xs font-semibold text-amber-100 disabled:opacity-35 transition-colors"
+                    >
+                      {isSelected && isPlaying ? (
+                        <Pause className="w-3.5 h-3.5" />
+                      ) : (
+                        <Play className="w-3.5 h-3.5" />
+                      )}
+                      {isSelected && isPlaying
+                        ? 'Pause'
+                        : tracks.length > 0
+                          ? 'Play Carousel'
+                          : 'No MP3'}
+                    </button>
+
+                    <div className="flex items-center gap-2">
+                      <label
+                        className={`inline-flex items-center gap-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 px-3 py-1.5 text-xs font-semibold text-white cursor-pointer transition-colors ${
+                          photos.length >= MAX_CAROUSEL_PHOTOS || isBusy
+                            ? 'opacity-40 pointer-events-none'
+                            : ''
+                        }`}
+                      >
+                        <ImageIcon className="w-3.5 h-3.5 text-accent-amber" />
+                        + Photo
+                        <input
+                          type="file"
+                          accept="image/*"
+                          multiple
+                          className="sr-only"
+                          onChange={(e) => {
+                            void handleAddPhotosToCarousel(item, e.target.files);
+                            e.currentTarget.value = '';
+                          }}
+                        />
+                      </label>
+
+                      <label
+                        className={`inline-flex items-center gap-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 px-3 py-1.5 text-xs font-semibold text-white cursor-pointer transition-colors ${
+                          isBusy ? 'opacity-40 pointer-events-none' : ''
+                        }`}
+                      >
+                        <Music className="w-3.5 h-3.5 text-accent-cyan" />
+                        + MP3
+                        <input
+                          type="file"
+                          accept="audio/mpeg,audio/*"
+                          multiple
+                          className="sr-only"
+                          onChange={(e) => {
+                            void handleAddMp3sToCarousel(item, e.target.files);
+                            e.currentTarget.value = '';
+                          }}
+                        />
+                      </label>
+                    </div>
+                  </div>
+                </TiltCard>
+              );
+            })}
+          </div>
         </>
       )}
 
-      {/* Upload Modal: Up to 10 Carousel Photos + 1 or More MP3s + Landscape/Vertical View */}
+      {/* Modal 1: Create New Carousel (Up to 10 Mixed Landscape/Vertical Photos + Multiple MP3s) */}
       <ModalDrawer
         open={uploadOpen}
         onClose={() => setUploadOpen(false)}
-        title="Add Studio Carousel (Up to 10 Photos) & MP3s"
-        subtitle="Upload up to 10 photos in series (auto-slides every 15s during MP3 playback) and attach one or more MP3 tracks."
+        title="Create Studio Carousel (Mixed Photos + MP3s)"
+        subtitle="Mix Landscape (16:9) & Vertical (9:16) photos up to 10 in one carousel — orientation is auto-detected per photo."
       >
         <form onSubmit={(e) => void handleUploadScene(e)} className="space-y-4">
           <div>
             <label className="block text-xs font-medium text-slate-300 mb-1">
-              Carousel / Scene Title *
+              Carousel Title *
             </label>
             <input
               required
               type="text"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="e.g., GATE CS Morning Momentum Series"
+              placeholder="e.g., Iron Man Arc Reactor Focus Series"
               className="w-full rounded-xl bg-black/40 border border-white/10 px-3 py-2 text-sm text-white"
             />
           </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1">
-              Subtitle (Optional)
-            </label>
-            <input
-              type="text"
-              value={subtitle}
-              onChange={(e) => setSubtitle(e.target.value)}
-              placeholder="e.g., 15s Photo Series + Focus BGM"
-              className="w-full rounded-xl bg-black/40 border border-white/10 px-3 py-2 text-sm text-white"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1">
-              Motivational Quote (Optional)
-            </label>
-            <input
-              type="text"
-              value={quote}
-              onChange={(e) => setQuote(e.target.value)}
-              placeholder="Optional personal reminder..."
-              className="w-full rounded-xl bg-black/40 border border-white/10 px-3 py-2 text-sm text-white"
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-300 mb-1">
+                Subtitle (Optional)
+              </label>
+              <input
+                type="text"
+                value={subtitle}
+                onChange={(e) => setSubtitle(e.target.value)}
+                placeholder="e.g., Deep Coding Marathon"
+                className="w-full rounded-xl bg-black/40 border border-white/10 px-3 py-2 text-sm text-white"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-300 mb-1">
+                Quote (Optional)
+              </label>
+              <input
+                type="text"
+                value={quote}
+                onChange={(e) => setQuote(e.target.value)}
+                placeholder="Optional motivational quote..."
+                className="w-full rounded-xl bg-black/40 border border-white/10 px-3 py-2 text-sm text-white"
+              />
+            </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1278,23 +1805,23 @@ export function MotivationPage() {
                   Carousel Photos (Up to 10)
                 </label>
                 <span className="text-[10px] font-mono text-amber-300">
-                  {imageFiles.length}/{MAX_CAROUSEL_PHOTOS}
+                  {draftPhotos.length}/{MAX_CAROUSEL_PHOTOS}
                 </span>
               </div>
               <label className="flex items-center gap-2.5 rounded-2xl bg-white/[0.04] hover:bg-white/[0.08] border border-dashed border-white/20 hover:border-accent-amber/55 px-3.5 py-3 cursor-pointer transition-all">
                 <Upload className="w-4 h-4 text-accent-amber shrink-0" />
                 <span className="text-xs text-slate-200 truncate">
-                  {imageFiles.length > 0
-                    ? `${imageFiles.length} photo${imageFiles.length > 1 ? 's' : ''} selected (Add more)`
-                    : 'Choose 1–10 Photos'}
+                  {draftPhotos.length > 0
+                    ? `${draftPhotos.length} selected (Add more)`
+                    : 'Choose Vertical & Landscape Photos'}
                 </span>
                 <input
                   type="file"
                   accept="image/*"
                   multiple
-                  disabled={imageFiles.length >= MAX_CAROUSEL_PHOTOS}
+                  disabled={draftPhotos.length >= MAX_CAROUSEL_PHOTOS}
                   onChange={(e) => {
-                    handleSelectImageFiles(e.target.files);
+                    void handleSelectDraftPhotos(e.target.files);
                     e.currentTarget.value = '';
                   }}
                   className="sr-only"
@@ -1314,7 +1841,7 @@ export function MotivationPage() {
                 <Music className="w-4 h-4 text-accent-cyan shrink-0" />
                 <span className="text-xs text-slate-200 truncate">
                   {audioFiles.length > 0
-                    ? `${audioFiles.length} MP3${audioFiles.length > 1 ? 's' : ''} queued (Add more)`
+                    ? `${audioFiles.length} MP3s queued (Add more)`
                     : 'Choose 1 or More MP3s'}
                 </span>
                 <input
@@ -1331,44 +1858,52 @@ export function MotivationPage() {
             </div>
           </div>
 
-          {/* Series Thumbnail Strip (Reorder order matches selection 1..10) */}
-          {imagePreviewUrls.length > 0 && (
-            <div className="rounded-2xl bg-black/30 border border-white/10 p-3 space-y-2">
+          {/* Per-Photo Auto-Detected Mixed Orientation Grid */}
+          {draftPhotos.length > 0 && (
+            <div className="rounded-2xl bg-black/35 border border-white/10 p-3 space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-mono text-slate-300">
-                  Carousel Series Order ({imagePreviewUrls.length}/{MAX_CAROUSEL_PHOTOS})
+                  Series Order ({draftPhotos.length}/{MAX_CAROUSEL_PHOTOS}) • Click badge to flip 16:9 / 9:16
                 </span>
                 <button
                   type="button"
-                  onClick={() => setImageFiles([])}
+                  onClick={() => {
+                    draftPhotos.forEach((d) => URL.revokeObjectURL(d.previewUrl));
+                    setDraftPhotos([]);
+                  }}
                   className="text-[10px] font-mono text-accent-crimson hover:underline"
                 >
-                  Clear Photos
+                  Clear All
                 </button>
               </div>
               <div className="grid grid-cols-5 gap-2">
-                {imagePreviewUrls.map((url, idx) => (
+                {draftPhotos.map((draft, idx) => (
                   <div
-                    key={`${url}-${idx}`}
-                    className={`relative rounded-lg overflow-hidden border border-white/20 bg-black/60 ${
-                      imageOrientation === 'vertical' ? 'aspect-[9/16]' : 'aspect-video'
-                    }`}
+                    key={draft.id}
+                    className="relative rounded-xl overflow-hidden border border-white/20 bg-black/70 h-20 flex items-center justify-center"
                   >
                     <img
-                      src={url}
+                      src={draft.previewUrl}
                       alt={`Slide ${idx + 1}`}
                       className="w-full h-full object-cover"
                     />
-                    <span className="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-black/80 text-[9px] font-mono text-white">
-                      {idx + 1}
-                    </span>
                     <button
                       type="button"
-                      onClick={() =>
-                        setImageFiles((prev) => prev.filter((_, i) => i !== idx))
-                      }
+                      onClick={() => toggleDraftPhotoOrientation(draft.id)}
+                      title="Toggle Landscape / Vertical framing"
+                      className={`absolute bottom-1 left-1 px-1.5 py-0.5 rounded text-[9px] font-mono font-bold ${
+                        draft.orientation === 'vertical'
+                          ? 'bg-amber-500 text-black'
+                          : 'bg-cyan-400 text-black'
+                      }`}
+                    >
+                      {idx + 1}•{draft.orientation === 'vertical' ? '9:16' : '16:9'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => removeDraftPhoto(draft.id)}
                       aria-label={`Remove photo ${idx + 1}`}
-                      className="absolute top-1 right-1 w-4 h-4 rounded-full bg-black/80 text-white flex items-center justify-center hover:bg-accent-crimson"
+                      className="absolute top-1 right-1 w-4 h-4 rounded-full bg-black/85 text-white flex items-center justify-center hover:bg-accent-crimson"
                     >
                       <X className="w-2.5 h-2.5" />
                     </button>
@@ -1378,12 +1913,11 @@ export function MotivationPage() {
             </div>
           )}
 
-          {/* Selected MP3 Chips */}
           {audioFiles.length > 0 && (
             <div className="rounded-2xl bg-black/30 border border-white/10 p-3 space-y-1.5">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-mono text-accent-cyan">
-                  Attached MP3 Queue ({audioFiles.length})
+                  Attached MP3s ({audioFiles.length})
                 </span>
                 <button
                   type="button"
@@ -1417,60 +1951,187 @@ export function MotivationPage() {
             </div>
           )}
 
-          {/* Explicit Landscape vs Vertical View Selector */}
-          <div className="rounded-2xl bg-white/[0.03] border border-white/10 p-3.5 space-y-2.5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-200">
-                Image View &amp; Size Segregation
-              </span>
-              <span className="text-[10px] font-mono text-slate-400">
-                Choose how carousel photos display
-              </span>
-            </div>
-            <div className="grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={() => setImageOrientation('landscape')}
-                className={`px-3.5 py-2.5 rounded-xl text-xs font-semibold border flex items-center justify-center gap-2 transition-all ${
-                  imageOrientation === 'landscape'
-                    ? 'bg-accent-cyan/20 border-accent-cyan/70 text-white shadow-[0_0_18px_rgba(0,240,255,0.22)]'
-                    : 'bg-black/40 border-white/10 text-slate-400 hover:text-white'
-                }`}
-              >
-                <Monitor className="w-4 h-4 text-accent-cyan" />
-                Landscape View (16:9)
-              </button>
-              <button
-                type="button"
-                onClick={() => setImageOrientation('vertical')}
-                className={`px-3.5 py-2.5 rounded-xl text-xs font-semibold border flex items-center justify-center gap-2 transition-all ${
-                  imageOrientation === 'vertical'
-                    ? 'bg-accent-amber/20 border-accent-amber/70 text-amber-100 shadow-[0_0_18px_rgba(245,158,11,0.24)]'
-                    : 'bg-black/40 border-white/10 text-slate-400 hover:text-white'
-                }`}
-              >
-                <Smartphone className="w-4 h-4 text-accent-amber" />
-                Vertical View (9:16)
-              </button>
-            </div>
-          </div>
-
-          <p className="text-[11px] text-slate-400">
-            At least one photo or MP3 is needed. Carousel photos automatically slideshow every 15 seconds until the carousel&apos;s MP3 completes.
-          </p>
           <div className="flex justify-end gap-2 pt-2">
             <MagneticButton variant="ghost" onClick={() => setUploadOpen(false)}>
               Cancel
             </MagneticButton>
             <MagneticButton type="submit" variant="amber" disabled={uploading}>
               <Upload className="w-4 h-4" />
-              {uploading ? 'Uploading Series...' : 'Save to Studio'}
+              {uploading ? 'Saving Carousel...' : 'Save Carousel'}
             </MagneticButton>
           </div>
         </form>
       </ModalDrawer>
 
-      {/* Enlarge Full-Resolution Lightbox View (Supports Stepping Across Carousel Photos) */}
+      {/* Modal 2: Manage Individual Carousel (Add/Delete Individual Photos & MP3s + Repeat Toggle) */}
+      <ModalDrawer
+        open={Boolean(managedCarousel)}
+        onClose={() => setManagingId(null)}
+        title={managedCarousel ? `Manage Carousel: ${managedCarousel.title}` : ''}
+        subtitle="Add or delete individual photos (mixed Vertical & Landscape) and MP3 tracks inside this carousel."
+        maxWidthClass="max-w-3xl"
+      >
+        {managedCarousel && (
+          <div className="space-y-5">
+            <form
+              onSubmit={(e) => void handleSaveCarouselDetails(e)}
+              className="grid grid-cols-1 sm:grid-cols-3 gap-2.5"
+            >
+              <input
+                type="text"
+                required
+                value={editTitle}
+                onChange={(e) => setEditTitle(e.target.value)}
+                placeholder="Carousel title"
+                className="rounded-xl bg-black/40 border border-white/15 px-3 py-2 text-xs text-white"
+              />
+              <input
+                type="text"
+                value={editSubtitle}
+                onChange={(e) => setEditSubtitle(e.target.value)}
+                placeholder="Subtitle"
+                className="rounded-xl bg-black/40 border border-white/15 px-3 py-2 text-xs text-white"
+              />
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={editQuote}
+                  onChange={(e) => setEditQuote(e.target.value)}
+                  placeholder="Quote"
+                  className="flex-1 min-w-0 rounded-xl bg-black/40 border border-white/15 px-3 py-2 text-xs text-white"
+                />
+                <button
+                  type="submit"
+                  className="px-3 py-2 rounded-xl bg-accent-indigo/30 hover:bg-accent-indigo/50 border border-accent-indigo/50 text-xs font-semibold text-white shrink-0"
+                >
+                  Save
+                </button>
+              </div>
+            </form>
+
+            {/* Photos Section */}
+            <div className="rounded-2xl bg-white/[0.03] border border-white/10 p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-white">
+                  Carousel Photos ({getCarouselImages(managedCarousel).length}/10)
+                </span>
+                <label className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/50 px-3 py-1 text-xs font-semibold text-amber-100 cursor-pointer">
+                  <Plus className="w-3.5 h-3.5" />
+                  Add Photos
+                  <input
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    className="sr-only"
+                    onChange={(e) => {
+                      void handleAddPhotosToCarousel(managedCarousel, e.target.files);
+                      e.currentTarget.value = '';
+                    }}
+                  />
+                </label>
+              </div>
+
+              {getCarouselImages(managedCarousel).length === 0 ? (
+                <p className="text-xs text-slate-500">No photos in this carousel yet.</p>
+              ) : (
+                <div className="grid grid-cols-5 gap-2.5">
+                  {getCarouselImages(managedCarousel).map((img, pIdx) => (
+                    <div
+                      key={`${img.storagePath}-${pIdx}`}
+                      className="relative h-24 rounded-xl overflow-hidden border border-white/20 bg-black/60"
+                    >
+                      <img
+                        src={img.url}
+                        alt={`Photo ${pIdx + 1}`}
+                        className="w-full h-full object-cover"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleFlipPhotoOrientation(managedCarousel, pIdx)
+                        }
+                        title="Click to flip Landscape / Vertical framing"
+                        className={`absolute bottom-1 left-1 px-1.5 py-0.5 rounded text-[9px] font-mono font-bold ${
+                          img.orientation === 'vertical'
+                            ? 'bg-amber-500 text-black'
+                            : 'bg-cyan-400 text-black'
+                        }`}
+                      >
+                        {img.orientation === 'vertical' ? '9:16' : '16:9'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleRemovePhotoFromCarousel(managedCarousel, pIdx)
+                        }
+                        aria-label={`Delete photo ${pIdx + 1}`}
+                        className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/85 text-white flex items-center justify-center hover:bg-accent-crimson"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* MP3 Tracks Section */}
+            <div className="rounded-2xl bg-white/[0.03] border border-white/10 p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-white">
+                  MP3 Tracks ({getCarouselAudioTracks(managedCarousel).length})
+                </span>
+                <label className="inline-flex items-center gap-1.5 rounded-full bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/50 px-3 py-1 text-xs font-semibold text-cyan-100 cursor-pointer">
+                  <Plus className="w-3.5 h-3.5" />
+                  Add MP3s
+                  <input
+                    type="file"
+                    accept="audio/mpeg,audio/*"
+                    multiple
+                    className="sr-only"
+                    onChange={(e) => {
+                      void handleAddMp3sToCarousel(managedCarousel, e.target.files);
+                      e.currentTarget.value = '';
+                    }}
+                  />
+                </label>
+              </div>
+
+              {getCarouselAudioTracks(managedCarousel).length === 0 ? (
+                <p className="text-xs text-slate-500">No MP3 tracks attached yet.</p>
+              ) : (
+                <div className="space-y-2">
+                  {getCarouselAudioTracks(managedCarousel).map((trk, aIdx) => (
+                    <div
+                      key={`${trk.id}-${aIdx}`}
+                      className="flex items-center justify-between gap-3 rounded-xl bg-black/40 border border-white/10 px-3 py-2"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <Music className="w-4 h-4 text-accent-cyan shrink-0" />
+                        <span className="text-xs font-medium text-white truncate">
+                          {aIdx + 1}. {trk.title}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleRemoveMp3FromCarousel(managedCarousel, aIdx)
+                        }
+                        aria-label={`Remove MP3 ${trk.title}`}
+                        className="p-1 text-slate-400 hover:text-accent-crimson shrink-0"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </ModalDrawer>
+
+      {/* Modal 3: Enlarge Full-Resolution Lightbox View */}
       <ModalDrawer
         open={Boolean(enlargedState && enlargedActivePhoto)}
         onClose={() => setEnlargedState(null)}
@@ -1478,8 +2139,7 @@ export function MotivationPage() {
         subtitle={
           enlargedState
             ? `${
-                (enlargedActivePhoto?.orientation ||
-                  enlargedState.item.imageOrientation) === 'vertical'
+                enlargedActivePhoto?.orientation === 'vertical'
                   ? 'Vertical Portrait (9:16)'
                   : 'Landscape Backdrop (16:9)'
               }${
@@ -1541,8 +2201,8 @@ export function MotivationPage() {
               )}
             </div>
             {enlargedState.item.quote && (
-              <blockquote className="text-sm text-slate-200 italic border-l-2 border-accent-amber pl-3">
-                “{enlargedState.item.quote}”
+              <blockquote className="font-luxena text-base text-slate-200 border-l-2 border-accent-amber pl-3">
+                &ldquo;{enlargedState.item.quote}&rdquo;
               </blockquote>
             )}
             <div className="flex items-center justify-end">

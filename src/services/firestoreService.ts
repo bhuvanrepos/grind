@@ -385,10 +385,7 @@ export async function upsertMotivationMedia(
   if (!db) return;
   await setDoc(
     workspaceDoc(workspaceId, 'motivationMedia', item.id),
-    stripUndefinedDeep(item),
-    {
-      merge: true,
-    }
+    stripUndefinedDeep(item)
   );
 }
 
