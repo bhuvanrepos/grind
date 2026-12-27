@@ -147,6 +147,7 @@ export function MotivationPage() {
   const [editSubtitle, setEditSubtitle] = useState('');
   const [editQuote, setEditQuote] = useState('');
 
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
@@ -405,6 +406,7 @@ export function MotivationPage() {
     autoPlayPendingRef.current = autoPlay;
     setTrackIndex((nextIdx + motivationMedia.length) % motivationMedia.length);
     setAudioTrackIndex(nextAudioIdx);
+    stageRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   };
 
   const selectMp3FromQueue = (entry: QueueEntry) => {
@@ -427,6 +429,7 @@ export function MotivationPage() {
     autoPlayPendingRef.current = true;
     setTrackIndex(entry.carouselIndex);
     setAudioTrackIndex(entry.audioIndex);
+    stageRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   };
 
   // Sequential playback on MP3 completion:
@@ -1055,11 +1058,12 @@ export function MotivationPage() {
         <>
           {/* Main Dynamic Stage — Morphs cleanly per active slide orientation (Vertical vs Landscape) */}
           <motion.div
+            ref={stageRef}
             layout
             className="relative rounded-3xl overflow-hidden obsidian-glass-elevated specular-border min-h-[540px] flex flex-col justify-between spotlight-warm-horizon"
           >
-            {/* Dynamic Backdrop Layer */}
-            <AnimatePresence mode="wait">
+            {/* Smooth Crossfading Backdrop Layer (no black gap between slides) */}
+            <AnimatePresence initial={false}>
               {activeSlide?.url ? (
                 <motion.img
                   key={`${currentTrack.id}-${slideIndex}-${activeSlide.url}`}
@@ -1078,6 +1082,7 @@ export function MotivationPage() {
                   key="ambient-void"
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
                   className="absolute inset-0 bg-[radial-gradient(circle_at_70%_40%,rgba(0,240,255,0.18),transparent_48%),radial-gradient(circle_at_25%_75%,rgba(245,158,11,0.2),transparent_55%)]"
                 />
               )}

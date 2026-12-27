@@ -5,21 +5,22 @@ export function useResolvedMediaUrl(rawUrl?: string): string | undefined {
   const isDirect =
     !rawUrl || (!rawUrl.startsWith('fschunk://') && !rawUrl.startsWith('idb://'));
 
-  const [resolved, setResolved] = useState<string | undefined>(() =>
-    isDirect ? rawUrl : undefined
-  );
+  const [state, setState] = useState<{ rawUrl?: string; resolved?: string }>(() => ({
+    rawUrl,
+    resolved: isDirect ? rawUrl : undefined,
+  }));
 
   useEffect(() => {
     if (isDirect) {
-      setResolved(rawUrl);
+      setState({ rawUrl, resolved: rawUrl });
       return;
     }
 
     let cancelled = false;
-    setResolved(undefined);
+    setState({ rawUrl, resolved: undefined });
     void resolveMediaUrl(rawUrl).then((url) => {
       if (!cancelled) {
-        setResolved(url);
+        setState({ rawUrl, resolved: url });
       }
     });
 
@@ -28,5 +29,6 @@ export function useResolvedMediaUrl(rawUrl?: string): string | undefined {
     };
   }, [rawUrl, isDirect]);
 
-  return resolved;
+  if (isDirect) return rawUrl;
+  return state.rawUrl === rawUrl ? state.resolved : undefined;
 }
