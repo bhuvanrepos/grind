@@ -127,7 +127,7 @@ async function deleteBlobFromIdb(key: string): Promise<void> {
 }
 
 async function uploadChunkedToFirestore(
-  workspaceId: string,
+  uid: string,
   fileId: string,
   file: File,
   mimeType: string,
@@ -141,14 +141,14 @@ async function uploadChunkedToFirestore(
 
   for (let i = 0; i < totalChunks; i += 1) {
     const slice = base64.slice(i * chunkChars, (i + 1) * chunkChars);
-    await setDoc(doc(db, 'workspaces', workspaceId, 'fileChunks', `${fileId}_p${i}`), {
+    await setDoc(doc(db, 'users', uid, 'fileChunks', `${fileId}_p${i}`), {
       data: slice,
       index: i,
     });
     onProgress?.(Math.round(((i + 1) / (totalChunks + 1)) * 100));
   }
 
-  await setDoc(doc(db, 'workspaces', workspaceId, 'fileChunks', `${fileId}_meta`), {
+  await setDoc(doc(db, 'users', uid, 'fileChunks', `${fileId}_meta`), {
     count: totalChunks,
     mimeType,
     name: file.name,
@@ -158,8 +158,8 @@ async function uploadChunkedToFirestore(
   onProgress?.(100);
 
   return {
-    url: `fschunk://${workspaceId}/${fileId}`,
-    storagePath: `fschunk:${workspaceId}:${fileId}:${totalChunks}`,
+    url: `fschunk://${uid}/${fileId}`,
+    storagePath: `fschunk:${uid}:${fileId}:${totalChunks}`,
   };
 }
 
@@ -234,17 +234,17 @@ export async function resolveMediaUrl(url?: string): Promise<string | undefined>
   const firestore = db;
   if (url.startsWith('fschunk://') && firestore) {
     const rest = url.slice('fschunk://'.length);
-    const [workspaceId, fileId] = rest.split('/');
-    if (!workspaceId || !fileId) return undefined;
+    const [uid, fileId] = rest.split('/');
+    if (!uid || !fileId) return undefined;
 
     const metaSnap = await getDoc(
-      doc(firestore, 'workspaces', workspaceId, 'fileChunks', `${fileId}_meta`)
+      doc(firestore, 'users', uid, 'fileChunks', `${fileId}_meta`)
     );
     if (!metaSnap.exists()) return undefined;
     const meta = metaSnap.data() as { count: number; mimeType: string };
     const partSnaps = await Promise.all(
       Array.from({ length: meta.count }, (_, idx) =>
-        getDoc(doc(firestore, 'workspaces', workspaceId, 'fileChunks', `${fileId}_p${idx}`))
+        getDoc(doc(firestore, 'users', uid, 'fileChunks', `${fileId}_p${idx}`))
       )
     );
     const parts = partSnaps.map((s) => String(s.data()?.data || ''));
@@ -258,7 +258,7 @@ export async function resolveMediaUrl(url?: string): Promise<string | undefined>
 }
 
 export async function uploadUserFile(params: {
-  uid: string; // workspaceId (shared Admin Firebase workspace)
+  uid: string; // Authenticated user's unique Firebase UID
   folder: 'lockscreens' | 'assets' | 'motivation';
   file: File;
   fileNamePrefix?: string;
@@ -275,7 +275,7 @@ export async function uploadUserFile(params: {
   } = params;
   const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
   const fileId = `${fileNamePrefix}_${Date.now()}_${safeName}`;
-  const storagePath = `workspaces/${uid}/${folder}/${fileId}`;
+  const storagePath = `users/${uid}/${folder}/${fileId}`;
   const contentType = inferMimeType(file);
 
   const fallbackStore = async (): Promise<UploadResult> => {
@@ -368,16 +368,16 @@ export async function deleteUserStorageFile(storagePath?: string | null): Promis
 
   const firestore = db;
   if (storagePath.startsWith('fschunk:') && firestore) {
-    const [, workspaceId, fileId, countStr] = storagePath.split(':');
+    const [, uid, fileId, countStr] = storagePath.split(':');
     const count = Number(countStr) || 0;
     try {
       await deleteDoc(
-        doc(firestore, 'workspaces', workspaceId, 'fileChunks', `${fileId}_meta`)
+        doc(firestore, 'users', uid, 'fileChunks', `${fileId}_meta`)
       );
       await Promise.all(
         Array.from({ length: count }, (_, idx) =>
           deleteDoc(
-            doc(firestore, 'workspaces', workspaceId, 'fileChunks', `${fileId}_p${idx}`)
+            doc(firestore, 'users', uid, 'fileChunks', `${fileId}_p${idx}`)
           )
         )
       );

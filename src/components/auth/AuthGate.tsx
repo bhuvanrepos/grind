@@ -87,7 +87,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
           </MagneticButton>
 
           <div className="mt-5 pt-4 border-t border-white/10 text-[11px] text-slate-500 font-mono">
-            STRICT 7-ACCOUNT WHITELIST • SHARED ADMIN WORKSPACE
+            STRICT 7-ACCOUNT WHITELIST • ISOLATED PER-USER DATA
           </div>
         </TiltCard>
       </div>

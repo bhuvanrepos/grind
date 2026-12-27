@@ -184,7 +184,7 @@ export function SettingsPage() {
           Control Room
         </h1>
         <p className="text-sm text-slate-400 mt-1">
-          Shared Admin Firebase workspace status, custom Entry Gate lock screens, and automated Gemini report hooks.
+          Private per-account data isolation inside your Firebase backend, custom Entry Gate lock screens, and automated Gemini report hooks.
         </p>
       </div>
 
@@ -219,7 +219,7 @@ export function SettingsPage() {
                       }`}
                 </span>
                 <span className="text-[11px] font-mono text-amber-200/80">
-                  Shared Admin Workspace: {user?.uid}
+                  Private Account UID: {user?.uid}
                 </span>
               </div>
             </div>

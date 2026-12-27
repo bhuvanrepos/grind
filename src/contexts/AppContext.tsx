@@ -260,12 +260,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
     if (!firebaseUser) return null;
     return {
-      uid: whitelistStatus.workspaceId || DEFAULT_ADMIN_WORKSPACE_ID,
+      uid: firebaseUser.uid,
       email: firebaseUser.email || '',
       displayName: firebaseUser.displayName || firebaseUser.email || 'Operator',
       photoURL: firebaseUser.photoURL || '',
     };
-  }, [firebaseUser, sandboxMode, whitelistStatus.workspaceId]);
+  }, [firebaseUser, sandboxMode]);
 
   const effectiveAllowed = sandboxMode || (Boolean(currentUser) && whitelistStatus.allowed);
 
@@ -371,10 +371,34 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     settings,
   ]);
 
-  // Real-time Firestore subscriptions for authenticated & whitelisted user
+  // Real-time Firestore subscriptions strictly isolated per authenticated uid
   useEffect(() => {
-    if (!isFirebaseConfigured || !currentUser || !whitelistStatus.allowed) return;
+    if (!isFirebaseConfigured || sandboxMode) return;
+    if (!currentUser || !whitelistStatus.allowed) {
+      setCycles([]);
+      setSessions([]);
+      setReports([]);
+      setAssets([]);
+      setTemplates([DEFAULT_STUDY_TEMPLATE]);
+      setVaultLinks([]);
+      setMotivationMedia([]);
+      setSettings({ uid: '', ...DEFAULT_SETTINGS });
+      setCompletionPrompt(null);
+      setPendingExportBannerReport(null);
+      setIsLocked(false);
+      return;
+    }
+
     const uid = currentUser.uid;
+    setCycles([]);
+    setSessions([]);
+    setReports([]);
+    setAssets([]);
+    setTemplates([DEFAULT_STUDY_TEMPLATE]);
+    setVaultLinks([]);
+    setMotivationMedia([]);
+    setCompletionPrompt(null);
+    setPendingExportBannerReport(null);
 
     const unsubs = [
       subscribeUserSettings(

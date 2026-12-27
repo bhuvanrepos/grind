@@ -25,15 +25,15 @@ import type {
 } from '../types/models';
 import { DEFAULT_STUDY_TEMPLATE } from '../data/defaultTemplate';
 
-// All 7 whitelisted accounts share the unified Admin Workspace in Firestore
-const workspaceCol = (workspaceId: string, name: string) => {
+// Strict per-UID user isolation inside the single Admin Firebase project
+const workspaceCol = (uid: string, name: string) => {
   if (!db) throw new Error('Firestore is not initialized');
-  return collection(db, 'workspaces', workspaceId, name);
+  return collection(db, 'users', uid, name);
 };
 
-const workspaceDoc = (workspaceId: string, colName: string, docId: string) => {
+const workspaceDoc = (uid: string, colName: string, docId: string) => {
   if (!db) throw new Error('Firestore is not initialized');
-  return doc(db, 'workspaces', workspaceId, colName, docId);
+  return doc(db, 'users', uid, colName, docId);
 };
 
 // Firestore rejects explicit `undefined` values in nested objects/arrays.

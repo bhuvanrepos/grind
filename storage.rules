@@ -16,18 +16,20 @@ service firebase.storage {
         );
     }
 
-    // Unified Shared Admin Workspace Storage (accessible to all 7 whitelisted accounts)
-    match /workspaces/{workspaceId}/lockscreens/{allPaths=**} {
-      allow read, delete: if isWhitelisted();
+    // Strict Per-User Storage Isolation (each Gmail UID can only access its own folder)
+    match /users/{uid}/lockscreens/{allPaths=**} {
+      allow read, delete: if isWhitelisted() && request.auth.uid == uid;
       allow write: if isWhitelisted()
+        && request.auth.uid == uid
         && request.resource != null
         && request.resource.size < 15 * 1024 * 1024
         && request.resource.contentType.matches('image/.*');
     }
 
-    match /workspaces/{workspaceId}/assets/{allPaths=**} {
-      allow read, delete: if isWhitelisted();
+    match /users/{uid}/assets/{allPaths=**} {
+      allow read, delete: if isWhitelisted() && request.auth.uid == uid;
       allow write: if isWhitelisted()
+        && request.auth.uid == uid
         && request.resource != null
         && request.resource.size < 25 * 1024 * 1024
         && (
@@ -36,9 +38,10 @@ service firebase.storage {
         );
     }
 
-    match /workspaces/{workspaceId}/motivation/{allPaths=**} {
-      allow read, delete: if isWhitelisted();
+    match /users/{uid}/motivation/{allPaths=**} {
+      allow read, delete: if isWhitelisted() && request.auth.uid == uid;
       allow write: if isWhitelisted()
+        && request.auth.uid == uid
         && request.resource != null
         && request.resource.size < 50 * 1024 * 1024
         && (

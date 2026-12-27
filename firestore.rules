@@ -20,7 +20,7 @@ service cloud.firestore {
         );
     }
 
-    // Strict 7-account whitelist & shared admin workspace config (managed in Console/Admin SDK)
+    // Strict 7-account whitelist config (managed in Firebase Console)
     match /config/whitelist {
       allow read: if isSignedIn();
       allow write: if false;
@@ -32,50 +32,18 @@ service cloud.firestore {
       allow write: if false;
     }
 
-    // Unified Shared Admin Workspace accessible to all 7 whitelisted accounts
-    match /workspaces/{workspaceId} {
-      allow read, write: if isWhitelisted();
+    // Strict Per-User Isolation inside the single Firebase project (one private tree per Gmail UID)
+    match /users/{uid} {
+      allow read, write: if isWhitelisted() && request.auth.uid == uid;
 
-      match /cycles/{cycleId} {
-        allow read, write: if isWhitelisted();
-      }
-
-      match /sessions/{sessionId} {
-        allow read, write: if isWhitelisted();
-      }
-
-      match /reports/{reportId} {
-        allow read, write: if isWhitelisted();
-      }
-
-      match /assets/{assetId} {
-        allow read, write: if isWhitelisted();
-      }
-
-      match /templates/{templateId} {
-        allow read, write: if isWhitelisted();
-      }
-
-      match /vaultLinks/{linkId} {
-        allow read, write: if isWhitelisted();
-      }
-
-      match /motivationMedia/{mediaId} {
-        allow read, write: if isWhitelisted();
-      }
-
-      match /userSettings/{settingId} {
-        allow read, write: if isWhitelisted();
-      }
-
-      match /fileChunks/{chunkId} {
-        allow read, write: if isWhitelisted();
+      match /{document=**} {
+        allow read, write: if isWhitelisted() && request.auth.uid == uid;
       }
     }
 
-    // Legacy per-UID fallback (strictly owner + whitelisted)
-    match /users/{uid}/{document=**} {
-      allow read, write: if isWhitelisted() && request.auth.uid == uid;
+    // Block legacy shared workspace path
+    match /workspaces/{document=**} {
+      allow read, write: if false;
     }
 
     match /{document=**} {

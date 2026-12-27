@@ -260,33 +260,28 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         {/* Spatial Floating Obsidian Glass Window (adapted from Reference Images 1 & 2) */}
         <div className="flex-1 min-w-0 spatial-window specular-border rounded-[24px] sm:rounded-[30px] overflow-hidden">
-          {/* Top Spatial Navigation Bar (adapted from Reference Image 1) */}
-          <header className="relative z-30 flex items-center justify-between gap-4 px-4 sm:px-7 h-16 border-b border-white/[0.07] bg-black/20">
-            {/* Left Emblem + Horizontal Nav Tabs */}
-            <div className="flex items-center gap-6 lg:gap-8 min-w-0">
+          {/* Top Spatial Navigation Bar */}
+          <header className="relative z-30 flex items-center justify-between gap-3 px-4 sm:px-6 h-16 border-b border-white/[0.07] bg-black/20">
+            {/* Left Emblem + Single-Line Horizontal Nav Tabs */}
+            <div className="flex items-center gap-4 lg:gap-6 min-w-0">
               <button
                 type="button"
                 onClick={() => setActivePage('command-center')}
-                className="flex items-center gap-3 shrink-0 group text-left"
+                className="flex items-center gap-2.5 shrink-0 group text-left whitespace-nowrap"
               >
-                <div className="w-10 h-10 rounded-full overflow-hidden border border-amber-400/55 shadow-[0_0_18px_rgba(245,158,11,0.38)] bg-[#07090F] shrink-0 group-hover:scale-105 transition-transform">
+                <div className="w-9 h-9 rounded-full overflow-hidden border border-amber-400/55 shadow-[0_0_18px_rgba(245,158,11,0.38)] bg-[#07090F] shrink-0 group-hover:scale-105 transition-transform">
                   <img
                     src="/images/logo.png"
                     alt="G.R.I.N.D"
                     className="w-full h-full object-cover scale-[1.12]"
                   />
                 </div>
-                <div className="hidden sm:flex flex-col leading-none">
-                  <span className="font-montega text-base font-bold tracking-[0.16em] text-amber-200 group-hover:text-white transition-colors">
-                    G.R.I.N.D
-                  </span>
-                  <span className="font-elegant italic text-[11px] text-slate-400 mt-0.5 hidden lg:inline">
-                    Guided Routine, Intelligence &amp; Next-Day Diagnostics
-                  </span>
-                </div>
+                <span className="hidden sm:inline font-montega text-base font-bold tracking-[0.16em] text-amber-200 group-hover:text-white transition-colors whitespace-nowrap">
+                  G.R.I.N.D
+                </span>
               </button>
 
-              <nav className="hidden md:flex items-center gap-1 lg:gap-2">
+              <nav className="hidden md:flex items-center gap-1 xl:gap-1.5">
                 {NAV_ITEMS.map((item) => {
                   const active = activePage === item.id;
                   const isHovered = hoveredTopId === item.id;
@@ -298,11 +293,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       onMouseEnter={() => setHoveredTopId(item.id)}
                       onMouseLeave={() => setHoveredTopId(null)}
                       animate={{
-                        scale: active ? 1.07 : isHovered ? 1.03 : 1,
+                        scale: active ? 1.05 : isHovered ? 1.02 : 1,
                       }}
                       whileTap={{ scale: 0.94 }}
                       transition={{ type: 'spring', stiffness: 420, damping: 24 }}
-                      className={`relative px-3.5 py-2 my-2 rounded-full text-xs lg:text-sm font-semibold transition-colors ${
+                      className={`relative whitespace-nowrap shrink-0 px-3 xl:px-3.5 py-1.5 rounded-full text-xs xl:text-sm font-semibold transition-colors ${
                         active
                           ? 'text-white'
                           : 'text-slate-400 hover:text-slate-100'
@@ -347,9 +342,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </div>
 
             {/* Right Status Pill, Floating Calendar, Lock Gate & Profile Pill */}
-            <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+            <div className="flex items-center gap-2 shrink-0">
               {activePage !== 'command-center' && (
-                <div className="hidden lg:block">
+                <div className="hidden xl:block">
                   <FloatingCalendarPopover />
                 </div>
               )}
@@ -357,18 +352,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <button
                   type="button"
                   onClick={() => setActivePage('command-center')}
-                  className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-accent-cyan/15 border border-accent-cyan/40 text-xs font-mono text-accent-cyan shadow-glow-cyan"
+                  className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-accent-cyan/15 border border-accent-cyan/40 text-xs font-mono text-accent-cyan shadow-glow-cyan whitespace-nowrap"
                 >
                   <span className="w-2 h-2 rounded-full bg-accent-cyan animate-ping" />
-                  <span className="hidden sm:inline max-w-[110px] truncate">
+                  <span className="hidden sm:inline max-w-[100px] truncate">
                     {liveRunningTask.name}
                   </span>
                   <span>{formatDurationHMS(liveRunningTask.seconds)}</span>
                 </button>
               ) : (
-                <span className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.04] border border-white/10 text-[11px] font-mono text-slate-400">
+                <span className="hidden 2xl:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.04] border border-white/10 text-[11px] font-mono text-slate-400 whitespace-nowrap">
                   <ShieldCheck className="w-3.5 h-3.5 text-accent-emerald" />
-                  {sandboxMode ? 'Sandbox' : 'Admin Sync'}
+                  {sandboxMode ? 'Sandbox' : 'Private Vault'}
                 </span>
               )}
 
@@ -430,7 +425,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       <div className="text-[10px] font-mono text-accent-amber mt-1">
                         {sandboxMode
                           ? 'Local Sandbox Mode'
-                          : `Shared Admin Workspace (${whitelistStatus.slotIndex}/${Math.max(
+                          : `Isolated Private Account (${whitelistStatus.slotIndex}/${Math.max(
                               whitelistStatus.whitelistCount,
                               1
                             )})`}
