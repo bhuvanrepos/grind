@@ -1584,21 +1584,31 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (sandboxMode) {
         setMotivationMedia((prev) => prev.filter((m) => m.id !== item.id));
       } else {
-        await deleteUserStorageFile(item.imageStoragePath);
-        await deleteUserStorageFile(item.audioStoragePath);
-        if (item.images?.length) {
-          await Promise.all(item.images.map((img) => deleteUserStorageFile(img.storagePath)));
-        }
-        if (item.audioTracks?.length) {
-          await Promise.all(
-            item.audioTracks.map((trk) => deleteUserStorageFile(trk.storagePath))
-          );
-        }
+        const remaining = motivationMedia.filter((m) => m.id !== item.id);
+        const stillUsed = new Set<string>();
+        remaining.forEach((m) => {
+          if (m.imageStoragePath) stillUsed.add(m.imageStoragePath);
+          if (m.audioStoragePath) stillUsed.add(m.audioStoragePath);
+          m.images?.forEach((img) => img.storagePath && stillUsed.add(img.storagePath));
+          m.audioTracks?.forEach((t) => t.storagePath && stillUsed.add(t.storagePath));
+        });
+
+        const pathsToDelete = new Set<string>();
+        if (item.imageStoragePath) pathsToDelete.add(item.imageStoragePath);
+        if (item.audioStoragePath) pathsToDelete.add(item.audioStoragePath);
+        item.images?.forEach((img) => img.storagePath && pathsToDelete.add(img.storagePath));
+        item.audioTracks?.forEach((t) => t.storagePath && pathsToDelete.add(t.storagePath));
+
+        await Promise.all(
+          Array.from(pathsToDelete)
+            .filter((p) => !stillUsed.has(p))
+            .map((p) => deleteUserStorageFile(p))
+        );
         await removeMotivationMedia(currentUser.uid, item.id);
       }
       pushToast({ type: 'info', title: 'Motivation media removed' });
     },
-    [currentUser, sandboxMode, pushToast]
+    [currentUser, sandboxMode, motivationMedia, pushToast]
   );
 
   const updateSettings = useCallback(

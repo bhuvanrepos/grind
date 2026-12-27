@@ -18,6 +18,7 @@ import { useToast } from '../contexts/ToastContext';
 import { deleteUserStorageFile, uploadUserFile } from '../services/storageService';
 import { TiltCard } from '../components/ui/TiltCard';
 import { MagneticButton } from '../components/ui/MagneticButton';
+import { ResolvedImg } from '../components/ui/ResolvedImg';
 
 export function SettingsPage() {
   const {
@@ -314,7 +315,7 @@ export function SettingsPage() {
                     />
                     {item.url ? (
                       <>
-                        <img
+                        <ResolvedImg
                           src={item.url}
                           alt={item.title}
                           className="w-full h-full object-cover"
@@ -348,7 +349,7 @@ export function SettingsPage() {
                     />
                     {item.url ? (
                       <>
-                        <img
+                        <ResolvedImg
                           src={item.url}
                           alt={item.title}
                           className="w-full h-full object-cover"

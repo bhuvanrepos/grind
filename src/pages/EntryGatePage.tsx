@@ -3,6 +3,7 @@ import { motion, useMotionValue, useTransform } from 'framer-motion';
 import { ChevronUp, Clock, LockOpen } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { useViewport } from '../hooks/useViewport';
+import { useResolvedMediaUrl } from '../hooks/useResolvedMediaUrl';
 import { formatDurationHMS } from '../utils/time';
 
 export const DEFAULT_LOCK_SCREEN_PC = '/images/Lock_Screen_pc.jpg';
@@ -34,6 +35,7 @@ export function EntryGatePage({
       : isMobile
         ? DEFAULT_LOCK_SCREEN_MOBILE
         : DEFAULT_LOCK_SCREEN_PC;
+  const resolvedBgImage = useResolvedMediaUrl(bgImage);
 
   const formattedClock = new Date(nowMs).toLocaleTimeString([], {
     hour: '2-digit',
@@ -120,9 +122,9 @@ export function EntryGatePage({
     >
       {/* Full-Screen Welcome / Lock Screen Image Behind */}
       <motion.div style={{ scale: bgScale }} className="absolute inset-0 z-0">
-        {bgImage && (
+        {resolvedBgImage && (
           <img
-            src={bgImage}
+            src={resolvedBgImage}
             alt={
               mode === 'personal'
                 ? 'Personal Welcome Screen'

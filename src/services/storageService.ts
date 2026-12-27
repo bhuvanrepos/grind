@@ -126,44 +126,7 @@ async function deleteBlobFromIdb(key: string): Promise<void> {
   }
 }
 
-async function uploadChunkedToFirestore(
-  uid: string,
-  fileId: string,
-  file: File,
-  mimeType: string,
-  onProgress?: (pct: number) => void
-): Promise<UploadResult> {
-  if (!db) throw new Error('Firestore not initialized');
-  const buf = await file.arrayBuffer();
-  const base64 = arrayBufferToBase64(buf);
-  const chunkChars = 520_000;
-  const totalChunks = Math.ceil(base64.length / chunkChars);
-
-  for (let i = 0; i < totalChunks; i += 1) {
-    const slice = base64.slice(i * chunkChars, (i + 1) * chunkChars);
-    await setDoc(doc(db, 'users', uid, 'fileChunks', `${fileId}_p${i}`), {
-      data: slice,
-      index: i,
-    });
-    onProgress?.(Math.round(((i + 1) / (totalChunks + 1)) * 100));
-  }
-
-  await setDoc(doc(db, 'users', uid, 'fileChunks', `${fileId}_meta`), {
-    count: totalChunks,
-    mimeType,
-    name: file.name,
-    size: file.size,
-    createdAtMs: Date.now(),
-  });
-  onProgress?.(100);
-
-  return {
-    url: `fschunk://${uid}/${fileId}`,
-    storagePath: `fschunk:${uid}:${fileId}:${totalChunks}`,
-  };
-}
-
-async function compressImageToDataUrl(file: File, maxChars = 260_000): Promise<string> {
+async function compressImageToBlob(file: File, maxBytes = 320_000): Promise<Blob> {
   const objUrl = URL.createObjectURL(file);
   try {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
@@ -173,9 +136,10 @@ async function compressImageToDataUrl(file: File, maxChars = 260_000): Promise<s
       el.src = objUrl;
     });
 
-    const maxDimensions = [1600, 1280, 1024, 800];
-    const qualities = [0.84, 0.72, 0.58, 0.44];
+    const maxDimensions = [1600, 1280, 1024, 768];
+    const qualities = [0.85, 0.72, 0.58, 0.45];
 
+    let lastBlob: Blob | null = null;
     for (const maxDim of maxDimensions) {
       const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
       const width = Math.max(1, Math.round(img.naturalWidth * scale));
@@ -189,17 +153,60 @@ async function compressImageToDataUrl(file: File, maxChars = 260_000): Promise<s
       ctx.drawImage(img, 0, 0, width, height);
 
       for (const quality of qualities) {
-        const dataUrl = canvas.toDataURL('image/jpeg', quality);
-        if (dataUrl.length <= maxChars) {
-          return dataUrl;
+        const blob = await new Promise<Blob | null>((res) =>
+          canvas.toBlob(res, 'image/jpeg', quality)
+        );
+        if (blob) {
+          lastBlob = blob;
+          if (blob.size <= maxBytes) {
+            return blob;
+          }
         }
       }
     }
 
-    return await fileToDataUrl(file);
+    return lastBlob || file;
   } finally {
     URL.revokeObjectURL(objUrl);
   }
+}
+
+async function uploadBlobChunkedToFirestore(
+  uid: string,
+  fileId: string,
+  blob: Blob,
+  mimeType: string,
+  fileName: string,
+  onProgress?: (pct: number) => void
+): Promise<UploadResult> {
+  if (!db) throw new Error('Firestore not initialized');
+  const buf = await blob.arrayBuffer();
+  const base64 = arrayBufferToBase64(buf);
+  const chunkChars = 500_000;
+  const totalChunks = Math.max(1, Math.ceil(base64.length / chunkChars));
+
+  for (let i = 0; i < totalChunks; i += 1) {
+    const slice = base64.slice(i * chunkChars, (i + 1) * chunkChars);
+    await setDoc(doc(db, 'users', uid, 'fileChunks', `${fileId}_p${i}`), {
+      data: slice,
+      index: i,
+    });
+    onProgress?.(Math.round(((i + 1) / (totalChunks + 1)) * 100));
+  }
+
+  await setDoc(doc(db, 'users', uid, 'fileChunks', `${fileId}_meta`), {
+    count: totalChunks,
+    mimeType,
+    name: fileName,
+    size: blob.size,
+    createdAtMs: Date.now(),
+  });
+  onProgress?.(100);
+
+  return {
+    url: `fschunk://${uid}/${fileId}`,
+    storagePath: `fschunk:${uid}:${fileId}:${totalChunks}`,
+  };
 }
 
 function isStorageBucketUnavailable(err: unknown): boolean {
@@ -270,7 +277,6 @@ export async function uploadUserFile(params: {
     folder,
     file,
     fileNamePrefix = 'file',
-    maxInlineChars = 260_000,
     onProgress,
   } = params;
   const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
@@ -279,37 +285,38 @@ export async function uploadUserFile(params: {
   const contentType = inferMimeType(file);
 
   const fallbackStore = async (): Promise<UploadResult> => {
-    if (contentType.startsWith('image/')) {
-      onProgress?.(100);
-      const compressed = await compressImageToDataUrl(file, maxInlineChars);
-      if (compressed.length <= Math.max(maxInlineChars, 450_000)) {
-        return {
-          url: compressed,
-          storagePath: `inline:firestore-image:${safeName}`,
-        };
-      }
-    }
+    const isImg = contentType.startsWith('image/');
+    const payloadBlob = isImg ? await compressImageToBlob(file, 320_000) : file;
+    const payloadMime = isImg ? 'image/jpeg' : contentType;
 
-    if (file.size <= 650 * 1024) {
+    // Tiny files (<= 45 KB) can safely embed inline; everything larger uses chunked storage so main docs never exceed 1 MB
+    if (payloadBlob.size <= 45 * 1024 && payloadBlob instanceof File) {
       onProgress?.(100);
       return {
-        url: await fileToDataUrl(file),
+        url: await fileToDataUrl(payloadBlob),
         storagePath: `inline:firestore-file:${safeName}`,
       };
     }
 
-    // Large MP3 / PDF fallback: 1) Chunk into Firestore (syncs across devices/accounts)
-    if (db && file.size <= 25 * 1024 * 1024) {
+    // 1) Store cleanly in Firestore fileChunks (syncs across all devices while keeping parent doc < 2 KB!)
+    if (db && payloadBlob.size <= 25 * 1024 * 1024) {
       try {
-        return await uploadChunkedToFirestore(uid, fileId, file, contentType, onProgress);
+        return await uploadBlobChunkedToFirestore(
+          uid,
+          fileId,
+          payloadBlob,
+          payloadMime,
+          file.name,
+          onProgress
+        );
       } catch {
-        // Fallback to local IndexedDB if firestore.rules hasn't published fileChunks yet
+        // Fallback to local IndexedDB if rules aren't updated yet
       }
     }
 
-    // 2) Store directly in Browser IndexedDB so playback/preview works immediately without Blaze
+    // 2) Store directly in Browser IndexedDB
     const idbKey = `${uid}_${folder}_${fileId}`;
-    await saveBlobToIdb(idbKey, file);
+    await saveBlobToIdb(idbKey, payloadBlob);
     onProgress?.(100);
     return {
       url: `idb://${idbKey}`,

@@ -45,6 +45,7 @@ import { TiltCard } from '../components/ui/TiltCard';
 import { MagneticButton } from '../components/ui/MagneticButton';
 import { ModalDrawer } from '../components/ui/ModalDrawer';
 import { ObsidianDropdown } from '../components/ui/ObsidianDropdown';
+import { ResolvedImg } from '../components/ui/ResolvedImg';
 import type { StudyAsset } from '../types/models';
 import {
   formatDateTimeReadable,
@@ -1663,7 +1664,7 @@ export function AnalyticsPage() {
                       className="cursor-pointer h-40 rounded-xl bg-black/50 border border-white/10 overflow-hidden mb-3 flex items-center justify-center group"
                     >
                       {asset.fileType === 'image' ? (
-                        <img
+                        <ResolvedImg
                           src={asset.fileUrl}
                           alt={asset.title}
                           className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
