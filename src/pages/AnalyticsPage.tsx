@@ -34,6 +34,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
+import { useResolvedMediaUrl } from '../hooks/useResolvedMediaUrl';
 import { useToast } from '../contexts/ToastContext';
 import { uploadUserFile } from '../services/storageService';
 import {
@@ -274,6 +275,7 @@ export function AnalyticsPage() {
   const [assetQuery, setAssetQuery] = useState('');
   const [assetScopeAll, setAssetScopeAll] = useState(true);
   const [previewAsset, setPreviewAsset] = useState<StudyAsset | null>(null);
+  const resolvedPreviewUrl = useResolvedMediaUrl(previewAsset?.fileUrl);
 
   useEffect(() => {
     if (selectedCycleId && cycles.some((c) => c.id === selectedCycleId)) return;
@@ -1981,13 +1983,13 @@ export function AnalyticsPage() {
           <div className="space-y-3">
             {previewAsset.fileType === 'image' ? (
               <img
-                src={previewAsset.fileUrl}
+                src={resolvedPreviewUrl || previewAsset.fileUrl}
                 alt={previewAsset.title}
                 className="w-full max-h-[70vh] object-contain rounded-xl bg-black/50"
               />
             ) : (
               <iframe
-                src={previewAsset.fileUrl}
+                src={resolvedPreviewUrl || previewAsset.fileUrl}
                 title={previewAsset.title}
                 className="w-full h-[70vh] rounded-xl border border-white/10 bg-black/50"
               />
@@ -1995,7 +1997,7 @@ export function AnalyticsPage() {
             <div className="flex items-center justify-between text-xs text-slate-400">
               <span>Linked Task: {previewAsset.taskName}</span>
               <a
-                href={previewAsset.fileUrl}
+                href={resolvedPreviewUrl || previewAsset.fileUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="text-accent-cyan hover:underline inline-flex items-center gap-1"

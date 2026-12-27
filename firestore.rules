@@ -67,6 +67,10 @@ service cloud.firestore {
       match /userSettings/{settingId} {
         allow read, write: if isWhitelisted();
       }
+
+      match /fileChunks/{chunkId} {
+        allow read, write: if isWhitelisted();
+      }
     }
 
     // Legacy per-UID fallback (strictly owner + whitelisted)

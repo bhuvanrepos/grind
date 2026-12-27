@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { useViewport } from '../hooks/useViewport';
+import { useResolvedMediaUrl } from '../hooks/useResolvedMediaUrl';
 import { useToast } from '../contexts/ToastContext';
 import { uploadUserFile } from '../services/storageService';
 import { AudioVisualizer3D } from '../components/three/AudioVisualizer3D';
@@ -141,6 +142,7 @@ export function MotivationPage() {
   const activeSlide = currentImages[slideIndex] || currentImages[0] || null;
   const activeAudio =
     currentAudioTracks[audioTrackIndex] || currentAudioTracks[0] || null;
+  const resolvedAudioUrl = useResolvedMediaUrl(activeAudio?.url);
 
   // Ordered playlist of all MP3s across all Carousels in sequence
   const flatMp3Queue = useMemo<QueueEntry[]>(() => {
@@ -320,12 +322,12 @@ export function MotivationPage() {
 
   // Auto-start playback when switching to a queued MP3 / next Carousel
   useEffect(() => {
-    if (!autoPlayPendingRef.current || !activeAudio?.url || !audioRef.current) return;
+    if (!autoPlayPendingRef.current || !resolvedAudioUrl || !audioRef.current) return;
     autoPlayPendingRef.current = false;
     audioRef.current.load();
     void playCurrentAudioElement();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [trackIndex, audioTrackIndex, activeAudio?.url]);
+  }, [trackIndex, audioTrackIndex, resolvedAudioUrl]);
 
   const togglePlay = async () => {
     if (!activeAudio?.url) {
@@ -341,6 +343,8 @@ export function MotivationPage() {
     if (isPlaying) {
       audioRef.current?.pause();
       setIsPlaying(false);
+    } else if (!resolvedAudioUrl) {
+      autoPlayPendingRef.current = true;
     } else {
       await playCurrentAudioElement();
     }
@@ -808,8 +812,10 @@ export function MotivationPage() {
             <div className="relative z-10 p-6 border-t border-white/10 obsidian-glass-elevated">
               <audio
                 ref={audioRef}
-                src={activeAudio?.url || undefined}
-                crossOrigin="anonymous"
+                src={resolvedAudioUrl || undefined}
+                crossOrigin={
+                  resolvedAudioUrl?.startsWith('http') ? 'anonymous' : undefined
+                }
                 onTimeUpdate={() =>
                   setCurrentTime(audioRef.current?.currentTime || 0)
                 }
