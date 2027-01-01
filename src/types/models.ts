@@ -146,6 +146,14 @@ export interface SupplementalLink {
   url: string;
 }
 
+export interface VaultAttachment {
+  id: string;
+  url: string;
+  storagePath: string;
+  fileName: string;
+  fileType: 'pdf' | 'image';
+}
+
 export interface VaultLink {
   id: string;
   uid: string;
@@ -155,6 +163,7 @@ export interface VaultLink {
   attachmentStoragePath?: string;
   attachmentFileName?: string;
   attachmentType?: 'pdf' | 'image';
+  attachments?: VaultAttachment[];
   category: VaultCategory;
   notes: string;
   tags: string[];
@@ -174,6 +183,7 @@ export interface UniversalVaultLink {
   pdfStoragePath?: string;
   pdfFileName?: string;
   attachmentType?: 'pdf' | 'image';
+  attachments?: VaultAttachment[];
   category: VaultCategory;
   notes: string;
   additionalData?: string;

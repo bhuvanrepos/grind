@@ -1822,8 +1822,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     async (linkId: string) => {
       if (!currentUser) return;
       const target = vaultLinks.find((v) => v.id === linkId);
-      if (target?.attachmentStoragePath) {
-        await deleteUserStorageFile(target.attachmentStoragePath);
+      const storagePaths = new Set<string>();
+      if (target?.attachmentStoragePath) storagePaths.add(target.attachmentStoragePath);
+      target?.attachments?.forEach((a) => a.storagePath && storagePaths.add(a.storagePath));
+      if (storagePaths.size > 0) {
+        await Promise.all(
+          Array.from(storagePaths).map((p) => deleteUserStorageFile(p))
+        );
       }
       if (sandboxMode) {
         setVaultLinks((prev) => prev.filter((v) => v.id !== linkId));
@@ -1952,8 +1957,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const deleteUniversalVaultLink = useCallback(
     async (link: UniversalVaultLink) => {
       if (!currentUser) return;
-      if (link.pdfStoragePath) {
-        await deleteUserStorageFile(link.pdfStoragePath);
+      const storagePaths = new Set<string>();
+      if (link.pdfStoragePath) storagePaths.add(link.pdfStoragePath);
+      link.attachments?.forEach((a) => a.storagePath && storagePaths.add(a.storagePath));
+      if (storagePaths.size > 0) {
+        await Promise.all(
+          Array.from(storagePaths).map((p) => deleteUserStorageFile(p))
+        );
       }
       if (sandboxMode) {
         setUniversalVaultLinks((prev) => prev.filter((v) => v.id !== link.id));
