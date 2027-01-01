@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
@@ -301,10 +302,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div
-      className={`relative z-10 min-h-[100dvh] flex flex-col items-center px-2 sm:px-5 lg:px-8 py-2.5 sm:py-6 ${
+      className={`relative z-10 min-h-[100dvh] flex flex-col items-center px-0 py-0 sm:px-5 lg:px-8 sm:py-6 ${
         showMobileBottomDock
-          ? 'pb-[calc(5.8rem+env(safe-area-inset-bottom))] md:pb-8'
-          : 'pb-6 md:pb-8'
+          ? 'pb-[calc(6.5rem+env(safe-area-inset-bottom))] md:pb-8'
+          : 'pb-12 md:pb-8'
       }`}
     >
       <div className="w-full max-w-[1440px] flex items-start gap-4 lg:gap-5">
@@ -429,20 +430,21 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           )}
         </aside>
 
-        {/* Spatial Floating Obsidian Glass Window (adapted from Reference Images 1 & 2) */}
-        <div className="flex-1 min-w-0 spatial-window specular-border rounded-[24px] sm:rounded-[30px] overflow-hidden">
-          {/* Top Spatial Navigation Bar */}
-          <header className="relative z-30 flex items-center justify-between gap-2.5 sm:gap-4 px-3.5 sm:px-5 lg:px-6 h-14 sm:h-16 border-b border-white/[0.07] bg-black/20">
+        {/* Spatial Floating Obsidian Glass Window (Full-bleed spacious on mobile, floating glass card on sm+) */}
+        <div className="flex-1 min-w-0 spatial-window sm:specular-border rounded-none sm:rounded-[30px] border-x-0 sm:border overflow-x-clip">
+          {/* Top Spatial Navigation Bar (Sticky on Mobile so Three-Dots Navbar stays accessible while scrolling) */}
+          <header className="sticky top-0 md:static z-40 flex items-center justify-between gap-2.5 sm:gap-4 px-3.5 sm:px-5 lg:px-6 h-14 sm:h-16 border-b border-white/[0.08] bg-[#090B14]/92 md:bg-black/20 backdrop-blur-xl md:backdrop-blur-none">
             {/* Left Three-Dots Mobile Side Nav Trigger + Emblem + Non-Overlapping Horizontal Nav Tabs */}
             <div className="flex items-center gap-2 lg:gap-4 min-w-0 flex-1">
               <button
                 type="button"
                 onClick={() => setMobileDrawerOpen(true)}
                 aria-label="Open side navigation menu"
-                title="Open Navigation Menu"
-                className="md:hidden inline-flex items-center justify-center w-9 h-9 rounded-full bg-white/[0.06] hover:bg-white/[0.12] active:scale-95 border border-white/15 hover:border-accent-cyan/50 text-slate-200 hover:text-accent-cyan transition-all shrink-0 shadow-[0_0_12px_rgba(0,240,255,0.12)]"
+                title="Open Side Navbar"
+                className="md:hidden inline-flex items-center gap-1 pl-2 pr-2.5 h-9 rounded-full bg-accent-cyan/15 hover:bg-accent-cyan/25 active:scale-95 border border-accent-cyan/50 text-accent-cyan transition-all shrink-0 shadow-[0_0_14px_rgba(0,240,255,0.22)]"
               >
-                <MoreVertical className="w-4 h-4" />
+                <MoreVertical className="w-4 h-4 shrink-0" />
+                <span className="text-[11px] font-semibold tracking-wide">Menu</span>
               </button>
 
               <button
@@ -711,8 +713,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             )}
           </AnimatePresence>
 
-          {/* Page Content Canvas (non-blocking transition so fast tab switching never hangs blank) */}
-          <main className="p-4 sm:p-6 lg:p-8">
+          {/* Page Content Canvas (non-blocking transition + generous mobile breathing room) */}
+          <main className="px-4 py-6 sm:p-6 lg:p-8">
             <PageErrorBoundary resetKey={activePage}>
               <motion.div
                 key={activePage}
@@ -727,144 +729,148 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       </div>
 
-      {/* Mobile Slide-Out Side Navbar Drawer (Triggered by Three Vertical Dots Button) */}
-      <AnimatePresence>
-        {mobileDrawerOpen && (
-          <>
-            <motion.div
-              key="mobile-drawer-backdrop"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.18 }}
-              onClick={() => setMobileDrawerOpen(false)}
-              className="md:hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm"
-            />
-            <motion.aside
-              key="mobile-drawer-panel"
-              aria-label="Mobile Side Navigation"
-              initial={{ x: '-100%', opacity: 0.6 }}
-              animate={{ x: 0, opacity: 1 }}
-              exit={{ x: '-100%', opacity: 0.6 }}
-              transition={{ type: 'spring', stiffness: 360, damping: 32 }}
-              className="md:hidden fixed inset-y-2 left-2 z-[60] w-[78vw] max-w-[300px] obsidian-glass-elevated specular-border rounded-3xl p-4 flex flex-col justify-between shadow-[0_24px_70px_rgba(0,0,0,0.9)] overflow-y-auto"
-            >
-              <div>
-                {/* Drawer Brand Header */}
-                <div className="flex items-center justify-between gap-2 pb-3.5 mb-3.5 border-b border-white/10">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-9 h-9 rounded-full overflow-hidden border border-amber-400/55 shadow-[0_0_16px_rgba(245,158,11,0.35)] shrink-0 bg-[#07090F]">
-                      <img
-                        src="/images/logo.png"
-                        alt="G.R.I.N.D"
-                        className="w-full h-full object-cover scale-[1.12]"
-                      />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="font-montega text-sm font-bold tracking-[0.14em] text-amber-200 truncate">
-                        G.R.I.N.D
-                      </div>
-                      <div className="text-[10px] font-mono text-slate-400 truncate">
-                        Tap any page to jump
-                      </div>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setMobileDrawerOpen(false)}
-                    aria-label="Close navigation menu"
-                    className="p-2 rounded-full bg-white/[0.06] hover:bg-white/15 border border-white/10 text-slate-300 hover:text-white"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-
-                {/* Page Navigation Buttons (Auto-closes drawer on selection) */}
-                <div className="space-y-1.5">
-                  {NAV_ITEMS.map((item) => {
-                    const Icon = item.icon;
-                    const active = activePage === item.id;
-                    return (
-                      <motion.button
-                        key={item.id}
-                        type="button"
-                        whileTap={{ scale: 0.97 }}
-                        onClick={() => {
-                          setActivePage(item.id);
-                          setMobileDrawerOpen(false);
-                        }}
-                        className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-left transition-all border ${
-                          active
-                            ? 'bg-gradient-to-r from-accent-cyan/20 via-accent-indigo/15 to-accent-amber/15 border-accent-cyan/50 text-white shadow-[0_0_20px_rgba(0,240,255,0.2)]'
-                            : 'bg-white/[0.03] hover:bg-white/[0.07] border-transparent text-slate-300 hover:text-white'
-                        }`}
-                      >
-                        <span
-                          className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
-                            active
-                              ? 'bg-accent-cyan/20 text-accent-cyan border border-accent-cyan/40'
-                              : 'bg-white/[0.05] text-slate-400'
-                          }`}
-                        >
-                          <Icon className="w-4 h-4" />
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <div className="text-xs font-semibold truncate">
-                            {item.label}
+      {/* Mobile Slide-Out Side Navbar Drawer Portaled to document.body (never clipped on Chrome/Safari) */}
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <AnimatePresence>
+            {mobileDrawerOpen && (
+              <>
+                <motion.div
+                  key="mobile-drawer-backdrop"
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.18 }}
+                  onClick={() => setMobileDrawerOpen(false)}
+                  className="md:hidden fixed inset-0 z-[998] bg-black/75 backdrop-blur-sm"
+                />
+                <motion.aside
+                  key="mobile-drawer-panel"
+                  aria-label="Mobile Side Navigation"
+                  initial={{ x: '-100%', opacity: 0.7 }}
+                  animate={{ x: 0, opacity: 1 }}
+                  exit={{ x: '-100%', opacity: 0.7 }}
+                  transition={{ type: 'spring', stiffness: 360, damping: 32 }}
+                  className="md:hidden fixed inset-y-2 left-2 z-[999] w-[80vw] max-w-[310px] obsidian-glass-elevated specular-border rounded-3xl p-4 flex flex-col justify-between shadow-[0_24px_70px_rgba(0,0,0,0.92)] overflow-y-auto"
+                >
+                  <div>
+                    {/* Drawer Brand Header */}
+                    <div className="flex items-center justify-between gap-2 pb-3.5 mb-3.5 border-b border-white/10">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="w-9 h-9 rounded-full overflow-hidden border border-amber-400/55 shadow-[0_0_16px_rgba(245,158,11,0.35)] shrink-0 bg-[#07090F]">
+                          <img
+                            src="/images/logo.png"
+                            alt="G.R.I.N.D"
+                            className="w-full h-full object-cover scale-[1.12]"
+                          />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="font-montega text-sm font-bold tracking-[0.14em] text-amber-200 truncate">
+                            G.R.I.N.D
                           </div>
-                          <div className="text-[10px] text-slate-400 truncate">
-                            {item.hint}
+                          <div className="text-[10px] font-mono text-slate-400 truncate">
+                            Select page (auto-hides)
                           </div>
                         </div>
-                        {active && (
-                          <span className="w-2 h-2 rounded-full bg-accent-cyan shrink-0 shadow-[0_0_8px_rgba(0,240,255,0.9)]" />
-                        )}
-                      </motion.button>
-                    );
-                  })}
-                </div>
-              </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setMobileDrawerOpen(false)}
+                        aria-label="Close navigation menu"
+                        className="p-2 rounded-full bg-white/[0.06] hover:bg-white/15 border border-white/10 text-slate-300 hover:text-white"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
 
-              {/* Drawer Footer: Optional Bottom Dock Toggle + Lock Gate */}
-              <div className="pt-3.5 mt-4 border-t border-white/10 space-y-2">
-                <button
-                  type="button"
-                  onClick={toggleMobileBottomDock}
-                  className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 text-[11px] text-slate-300"
-                >
-                  <span className="flex items-center gap-2">
-                    <PanelBottom className="w-3.5 h-3.5 text-accent-amber" />
-                    Bottom Nav Bar
-                  </span>
-                  <span
-                    className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold ${
-                      showMobileBottomDock
-                        ? 'bg-accent-emerald/20 text-accent-emerald border border-accent-emerald/40'
-                        : 'bg-white/10 text-slate-400'
-                    }`}
-                  >
-                    {showMobileBottomDock ? 'ON' : 'OFF'}
-                  </span>
-                </button>
+                    {/* Page Navigation Buttons (Auto-closes drawer on selection) */}
+                    <div className="space-y-2">
+                      {NAV_ITEMS.map((item) => {
+                        const Icon = item.icon;
+                        const active = activePage === item.id;
+                        return (
+                          <motion.button
+                            key={item.id}
+                            type="button"
+                            whileTap={{ scale: 0.97 }}
+                            onClick={() => {
+                              setActivePage(item.id);
+                              setMobileDrawerOpen(false);
+                            }}
+                            className={`w-full flex items-center gap-3 px-3.5 py-3 rounded-2xl text-left transition-all border ${
+                              active
+                                ? 'bg-gradient-to-r from-accent-cyan/20 via-accent-indigo/15 to-accent-amber/15 border-accent-cyan/50 text-white shadow-[0_0_20px_rgba(0,240,255,0.2)]'
+                                : 'bg-white/[0.03] hover:bg-white/[0.07] border-transparent text-slate-300 hover:text-white'
+                            }`}
+                          >
+                            <span
+                              className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
+                                active
+                                  ? 'bg-accent-cyan/20 text-accent-cyan border border-accent-cyan/40'
+                                  : 'bg-white/[0.05] text-slate-400'
+                              }`}
+                            >
+                              <Icon className="w-4 h-4" />
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <div className="text-xs font-semibold truncate">
+                                {item.label}
+                              </div>
+                              <div className="text-[10px] text-slate-400 truncate">
+                                {item.hint}
+                              </div>
+                            </div>
+                            {active && (
+                              <span className="w-2 h-2 rounded-full bg-accent-cyan shrink-0 shadow-[0_0_8px_rgba(0,240,255,0.9)]" />
+                            )}
+                          </motion.button>
+                        );
+                      })}
+                    </div>
+                  </div>
 
-                {hasCustomGate && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMobileDrawerOpen(false);
-                      lockGateNow();
-                    }}
-                    className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-white/[0.05] hover:bg-white/10 border border-white/10 text-xs font-medium text-slate-200"
-                  >
-                    <Lock className="w-3.5 h-3.5 text-accent-cyan" />
-                    Engage Entry Gate
-                  </button>
-                )}
-              </div>
-            </motion.aside>
-          </>
+                  {/* Drawer Footer: Optional Bottom Dock Toggle + Lock Gate */}
+                  <div className="pt-3.5 mt-4 border-t border-white/10 space-y-2">
+                    <button
+                      type="button"
+                      onClick={toggleMobileBottomDock}
+                      className="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 text-[11px] text-slate-300"
+                    >
+                      <span className="flex items-center gap-2">
+                        <PanelBottom className="w-3.5 h-3.5 text-accent-amber" />
+                        Bottom Nav Bar
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold ${
+                          showMobileBottomDock
+                            ? 'bg-accent-emerald/20 text-accent-emerald border border-accent-emerald/40'
+                            : 'bg-white/10 text-slate-400'
+                        }`}
+                      >
+                        {showMobileBottomDock ? 'ON' : 'OFF'}
+                      </span>
+                    </button>
+
+                    {hasCustomGate && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMobileDrawerOpen(false);
+                          lockGateNow();
+                        }}
+                        className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl bg-white/[0.05] hover:bg-white/10 border border-white/10 text-xs font-medium text-slate-200"
+                      >
+                        <Lock className="w-3.5 h-3.5 text-accent-cyan" />
+                        Engage Entry Gate
+                      </button>
+                    )}
+                  </div>
+                </motion.aside>
+              </>
+            )}
+          </AnimatePresence>,
+          document.body
         )}
-      </AnimatePresence>
 
       {/* Optional Mobile Floating Bottom Navigation Bar (<768px) */}
       {showMobileBottomDock && (

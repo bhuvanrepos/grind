@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { AnimatePresence, motion, Reorder } from 'framer-motion';
+import { AnimatePresence, motion, Reorder, useDragControls } from 'framer-motion';
 import {
   AlertOctagon,
   CheckCircle2,
@@ -65,6 +65,28 @@ const EMERGENCY_PRESETS = [
   { id: 'academic', label: '🎓 Urgent College / Exam Duty' },
   { id: 'travel', label: '✈️ Emergency Travel' },
 ];
+
+function SortableTaskRow({
+  id,
+  className,
+  children,
+}: {
+  id: string;
+  className: string;
+  children: (onGripPointerDown: (e: React.PointerEvent) => void) => React.ReactNode;
+}) {
+  const dragControls = useDragControls();
+  return (
+    <Reorder.Item
+      value={id}
+      dragListener={false}
+      dragControls={dragControls}
+      className={className}
+    >
+      {children((e) => dragControls.start(e))}
+    </Reorder.Item>
+  );
+}
 
 export function CommandCenterPage() {
   const nowMs = useNowMs();
@@ -326,7 +348,7 @@ export function CommandCenterPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-7 sm:space-y-6">
       {/* Hero Header Strip (Adapted from Reference Image 1) */}
       <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
         <div>
@@ -821,7 +843,7 @@ export function CommandCenterPage() {
                 axis="y"
                 values={sortedTasks.map((t) => t.id)}
                 onReorder={(newOrder) => void reorderActiveCycleTasks(newOrder)}
-                className="space-y-3"
+                className="space-y-4 sm:space-y-3"
               >
                 {sortedTasks.map((task) => {
                   const isRunning = task.status === 'ACTIVE' && task.startedAtMs;
@@ -841,9 +863,9 @@ export function CommandCenterPage() {
                       : 0;
 
                   return (
-                    <Reorder.Item
+                    <SortableTaskRow
                       key={task.id}
-                      value={task.id}
+                      id={task.id}
                       className={`obsidian-glass specular-border rounded-2xl p-4 sm:p-5 transition-all duration-200 hover:border-accent-cyan/45 hover:bg-white/[0.04] hover:shadow-[0_14px_34px_rgba(0,0,0,0.6),0_0_22px_rgba(0,240,255,0.12)] ${
                         isRunning
                           ? 'border-accent-cyan/50 shadow-glow-cyan spotlight-cyan'
@@ -852,9 +874,15 @@ export function CommandCenterPage() {
                             : ''
                       }`}
                     >
+                      {(onGripPointerDown) => (
                       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                         <div className="flex items-start gap-3 min-w-0 flex-1">
-                          <div className="mt-1 cursor-grab active:cursor-grabbing text-slate-500 hover:text-slate-300 shrink-0">
+                          <div
+                            onPointerDown={onGripPointerDown}
+                            style={{ touchAction: 'none' }}
+                            title="Drag handle to reorder"
+                            className="mt-1 p-1 -ml-1 rounded cursor-grab active:cursor-grabbing text-slate-500 hover:text-slate-300 shrink-0"
+                          >
                             <GripVertical className="w-4 h-4" />
                           </div>
 
@@ -1020,7 +1048,8 @@ export function CommandCenterPage() {
                           </div>
                         </div>
                       </div>
-                    </Reorder.Item>
+                      )}
+                    </SortableTaskRow>
                   );
                 })}
               </Reorder.Group>
