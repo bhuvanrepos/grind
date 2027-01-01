@@ -372,7 +372,13 @@ export function CommandCenterPage() {
             </div>
             <div>
               <div className="text-xs font-semibold text-white">
-                {activeCycle.activeTaskId ? 'Deep Focus Engaged!' : 'Keep it going!'}
+                {activeCycle.tasks.some((t) => t.status === 'ACTIVE' && t.startedAtMs)
+                  ? `${
+                      activeCycle.tasks.filter(
+                        (t) => t.status === 'ACTIVE' && t.startedAtMs
+                      ).length
+                    } Task(s) Running Live!`
+                  : 'Keep it going!'}
               </div>
               <div className="text-[11px] text-slate-400">
                 {cycleMetrics.completedCount}/{activeCycle.tasks.length} tasks completed •{' '}
@@ -700,10 +706,18 @@ export function CommandCenterPage() {
 
               <div className="mt-6">
                 <div className="flex items-center gap-2 mb-1">
-                  {activeCycle.activeTaskId ? (
+                  {activeCycle.tasks.some((t) => t.status === 'ACTIVE' && t.startedAtMs) ? (
                     <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-accent-cyan/15 border border-accent-cyan/35 text-[10px] font-mono text-accent-cyan">
                       <span className="w-1.5 h-1.5 rounded-full bg-accent-cyan animate-ping" />
-                      LIVE TRACKING
+                      {activeCycle.tasks.filter(
+                        (t) => t.status === 'ACTIVE' && t.startedAtMs
+                      ).length > 1
+                        ? `${
+                            activeCycle.tasks.filter(
+                              (t) => t.status === 'ACTIVE' && t.startedAtMs
+                            ).length
+                          } LIVE TIMERS`
+                        : 'LIVE TRACKING'}
                     </span>
                   ) : (
                     <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400">
@@ -732,7 +746,7 @@ export function CommandCenterPage() {
                 <div>
                   <span className="text-sm font-medium text-white flex items-center gap-2">
                     24h Master Clock
-                    {activeCycle.activeTaskId && (
+                    {activeCycle.tasks.some((t) => t.status === 'ACTIVE' && t.startedAtMs) && (
                       <span className="w-2 h-2 rounded-full bg-accent-cyan animate-ping" />
                     )}
                   </span>
@@ -750,7 +764,9 @@ export function CommandCenterPage() {
                   remainingSeconds={cycleMetrics.remainingSeconds}
                   progress={cycleMetrics.elapsedProgress}
                   status={activeCycle.status}
-                  isTaskRunning={Boolean(activeCycle.activeTaskId)}
+                  isTaskRunning={activeCycle.tasks.some(
+                    (t) => t.status === 'ACTIVE' && t.startedAtMs
+                  )}
                 />
               </div>
             </TiltCard>
@@ -990,7 +1006,7 @@ export function CommandCenterPage() {
                                   <MagneticButton
                                     variant="amber"
                                     className="px-3.5 py-2 text-xs rounded-full"
-                                    onClick={() => void pauseActiveTask()}
+                                    onClick={() => void pauseActiveTask(undefined, task.id)}
                                   >
                                     <Pause className="w-3.5 h-3.5" />
                                     Pause

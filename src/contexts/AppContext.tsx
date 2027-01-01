@@ -160,7 +160,7 @@ interface AppContextValue {
   deleteActiveCycleTask: (taskId: string) => Promise<void>;
   reorderActiveCycleTasks: (orderedIds: string[]) => Promise<void>;
   startOrResumeTask: (taskId: string) => Promise<void>;
-  pauseActiveTask: (reasonLabel?: string) => Promise<void>;
+  pauseActiveTask: (reasonLabel?: string, targetTaskId?: string) => Promise<void>;
   completeTask: (taskId: string) => Promise<void>;
   triggerEmergencyStop: (reason: string) => Promise<void>;
 
@@ -282,6 +282,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const autoStopInFlightRef = useRef<Set<string>>(new Set());
   const notified10MinRef = useRef<Set<string>>(new Set());
   const notified23HrRef = useRef<Set<string>>(new Set());
+  const reconciledOrphanRef = useRef<Set<string>>(new Set());
 
   const currentUser = useMemo(() => {
     if (sandboxMode) {
@@ -786,35 +787,48 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     checkCycleCompletionAndExports();
   }, [checkCycleCompletionAndExports]);
 
-  // Pause active task cleanly
+  // Pause specific running task (if targetTaskId supplied) or ALL running tasks cleanly
   const pauseActiveTask = useCallback(
-    async (reasonLabel?: string) => {
-      if (!activeCycle || !activeCycle.activeTaskId) return;
+    async (reasonLabel?: string, targetTaskId?: string) => {
+      if (!activeCycle) return;
+      const runningIds = targetTaskId
+        ? activeCycle.tasks
+            .filter((t) => t.id === targetTaskId && t.status === 'ACTIVE')
+            .map((t) => t.id)
+        : activeCycle.tasks
+            .filter(
+              (t) =>
+                (t.status === 'ACTIVE' && t.startedAtMs) ||
+                t.id === activeCycle.activeTaskId
+            )
+            .map((t) => t.id);
+
+      const uniqueIds = Array.from(new Set(runningIds));
+      if (uniqueIds.length === 0) return;
+
       const pauseTime = Date.now();
-      const runningTaskId = activeCycle.activeTaskId;
+      let nextSessions = [...sessions];
 
-      const openSession = sessions.find(
-        (s) =>
-          s.cycleId === activeCycle.id &&
-          s.taskId === runningTaskId &&
-          s.endTimeMs === null
-      );
-
-      let nextSessions = sessions;
-      if (openSession) {
-        const dur = Math.max(0, Math.floor((pauseTime - openSession.startTimeMs) / 1000));
-        const closed: SessionLog = {
-          ...openSession,
-          endTimeMs: pauseTime,
-          durationSeconds: dur,
-          lastHeartbeatMs: pauseTime,
-        };
-        await persistSession(closed);
-        nextSessions = sessions.map((s) => (s.id === closed.id ? closed : s));
+      for (const tid of uniqueIds) {
+        const openSession = nextSessions.find(
+          (s) => s.cycleId === activeCycle.id && s.taskId === tid && s.endTimeMs === null
+        );
+        if (openSession) {
+          const dur = Math.max(0, Math.floor((pauseTime - openSession.startTimeMs) / 1000));
+          const closed: SessionLog = {
+            ...openSession,
+            endTimeMs: pauseTime,
+            durationSeconds: dur,
+            lastHeartbeatMs: pauseTime,
+          };
+          await persistSession(closed);
+          nextSessions = nextSessions.map((s) => (s.id === closed.id ? closed : s));
+        }
       }
 
+      const idSet = new Set(uniqueIds);
       const updatedTasks = activeCycle.tasks.map((t) => {
-        if (t.id !== runningTaskId) return t;
+        if (!idSet.has(t.id)) return t;
         const delta = t.startedAtMs
           ? Math.max(0, Math.floor((pauseTime - t.startedAtMs) / 1000))
           : 0;
@@ -826,11 +840,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         };
       });
 
-      // Keep the 24-hour master cycle ACTIVE; only the task timer pauses
+      const stillRunning = updatedTasks.find(
+        (t) => t.status === 'ACTIVE' && t.startedAtMs
+      );
+
+      // Keep the 24-hour master cycle ACTIVE; only targeted task timers pause
       const updatedCycle: Cycle = {
         ...activeCycle,
         status: 'ACTIVE',
-        activeTaskId: null,
+        activeTaskId: stillRunning ? stillRunning.id : null,
         lastHeartbeatMs: pauseTime,
         tasks: updatedTasks,
         updatedAtMs: pauseTime,
@@ -849,25 +867,25 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [activeCycle, sessions, persistSession, persistCycle, syncReportForCycle, pushToast]
   );
 
-  // Heartbeat every 10 seconds while a task is running
+  // Heartbeat every 10 seconds for ALL simultaneously running tasks
   useEffect(() => {
-    if (!effectiveAllowed || !activeCycle?.activeTaskId) return;
-    const runningTaskId = activeCycle.activeTaskId;
+    if (!effectiveAllowed || !activeCycle) return;
+    const runningTaskIds = activeCycle.tasks
+      .filter((t) => t.status === 'ACTIVE' && t.startedAtMs)
+      .map((t) => t.id);
+    if (runningTaskIds.length === 0) return;
 
     const intervalId = window.setInterval(() => {
       const hb = Date.now();
-      const openSession = sessions.find(
-        (s) =>
-          s.cycleId === activeCycle.id &&
-          s.taskId === runningTaskId &&
-          s.endTimeMs === null
-      );
-      if (openSession) {
-        void persistSession({
-          ...openSession,
-          lastHeartbeatMs: hb,
-          durationSeconds: Math.max(0, Math.floor((hb - openSession.startTimeMs) / 1000)),
-        });
+      const idSet = new Set(runningTaskIds);
+      for (const s of sessions) {
+        if (s.cycleId === activeCycle.id && s.endTimeMs === null && idSet.has(s.taskId)) {
+          void persistSession({
+            ...s,
+            lastHeartbeatMs: hb,
+            durationSeconds: Math.max(0, Math.floor((hb - s.startTimeMs) / 1000)),
+          });
+        }
       }
       if (!sandboxMode && currentUser) {
         void updateCycleFields(currentUser.uid, activeCycle.id, {
@@ -879,119 +897,224 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return () => window.clearInterval(intervalId);
   }, [effectiveAllowed, activeCycle, sessions, persistSession, sandboxMode, currentUser]);
 
-  // Auto-stop running task immediately when it reaches its planned target span (prevents extra overtime counting)
+  // Automatically restore orphaned logged-session tasks into today's activeCycle (recovers overwritten queues)
+  useEffect(() => {
+    if (!effectiveAllowed || !activeCycle) return;
+    const existingIds = new Set(activeCycle.tasks.map((t) => t.id));
+    const orphanedSessions = sessions
+      .filter((s) => s.cycleId === activeCycle.id && !existingIds.has(s.taskId))
+      .sort((a, b) => a.startTimeMs - b.startTimeMs);
+
+    if (orphanedSessions.length === 0) return;
+
+    const grouped = new Map<
+      string,
+      {
+        taskId: string;
+        taskName: string;
+        category: TaskCategory;
+        closedSeconds: number;
+        openStartMs: number | null;
+      }
+    >();
+
+    for (const s of orphanedSessions) {
+      const prev = grouped.get(s.taskId) || {
+        taskId: s.taskId,
+        taskName: s.taskName,
+        category: s.category || 'Jobs',
+        closedSeconds: 0,
+        openStartMs: null,
+      };
+      if (s.endTimeMs === null) {
+        prev.openStartMs = prev.openStartMs ?? s.startTimeMs;
+      } else {
+        prev.closedSeconds += Math.max(0, s.durationSeconds);
+      }
+      grouped.set(s.taskId, prev);
+    }
+
+    const recoverable = Array.from(grouped.values()).filter(
+      (g) => g.closedSeconds > 0 || g.openStartMs !== null
+    );
+    if (recoverable.length === 0) return;
+
+    const reconcileKey = `${activeCycle.id}::${recoverable
+      .map((r) => `${r.taskId}:${r.closedSeconds}`)
+      .join(',')}`;
+    if (reconciledOrphanRef.current.has(reconcileKey)) return;
+    reconciledOrphanRef.current.add(reconcileKey);
+
+    const restoreOrphans = async () => {
+      const recoveredTasks: CycleTask[] = recoverable.map((g, i) => ({
+        id: g.taskId,
+        priority: i + 1,
+        name: g.taskName,
+        description: 'Recovered from today’s preserved session history',
+        category: g.category,
+        plannedMinutes: Math.max(15, Math.ceil((g.closedSeconds + 60) / 60)),
+        plannedSeconds: Math.max(900, g.closedSeconds),
+        actualSeconds: g.closedSeconds,
+        status: g.openStartMs ? ('ACTIVE' as const) : ('PAUSED' as const),
+        startedAtMs: g.openStartMs,
+        completedAtMs: null,
+      }));
+
+      const merged = [...recoveredTasks, ...activeCycle.tasks].map((t, idx) => ({
+        ...t,
+        priority: idx + 1,
+      }));
+      const nextActiveTask = merged.find(
+        (t) => t.status === 'ACTIVE' && t.startedAtMs
+      );
+
+      const updatedCycle: Cycle = {
+        ...activeCycle,
+        activeTaskId: nextActiveTask ? nextActiveTask.id : activeCycle.activeTaskId,
+        tasks: merged,
+        updatedAtMs: Date.now(),
+      };
+      await persistCycle(updatedCycle);
+      await syncReportForCycle(updatedCycle, sessions);
+
+      pushToast({
+        type: 'success',
+        title: `Restored ${recoveredTasks.length} Logged Task(s)`,
+        description:
+          'Recovered your earlier logged sessions back into Overview & Reports View automatically.',
+      });
+    };
+
+    void restoreOrphans();
+  }, [effectiveAllowed, activeCycle, sessions, persistCycle, syncReportForCycle, pushToast]);
+
+  // Auto-stop running tasks independently when each reaches its planned target span
   const checkActiveTaskTimersAndAlerts = useCallback(() => {
     if (!effectiveAllowed || !activeCycle) return;
     const now = Date.now();
 
-    if (activeCycle.activeTaskId) {
-      const runningTask = activeCycle.tasks.find(
-        (t) => t.id === activeCycle.activeTaskId && t.status === 'ACTIVE' && t.startedAtMs
-      );
-      if (runningTask && runningTask.startedAtMs) {
-        const targetSeconds = getTaskTargetSeconds(runningTask);
-        if (targetSeconds > 0) {
-          const delta = Math.max(0, Math.floor((now - runningTask.startedAtMs) / 1000));
-          const totalElapsed = runningTask.actualSeconds + delta;
-          const remaining = targetSeconds - totalElapsed;
+    const runningTasks = activeCycle.tasks.filter(
+      (t) => t.status === 'ACTIVE' && t.startedAtMs
+    );
 
-          // 10-minute remaining chime + notification
-          if (targetSeconds > 600 && remaining > 0 && remaining <= 600) {
-            const warnKey = `${activeCycle.id}_${runningTask.id}_${targetSeconds}`;
-            if (!notified10MinRef.current.has(warnKey)) {
-              notified10MinRef.current.add(warnKey);
-              playAlertTone('task-10m');
-              pushToast({
-                type: 'warning',
-                title: `10 Minutes Left: ${runningTask.name}`,
-                description:
-                  'Less than 10 minutes remain on your planned task timer. Wrap up or prepare Extra Time.',
-              });
-              triggerDesktopBrowserNotification(
-                `10 Minutes Remaining — ${runningTask.name}`,
-                'Wrap up this task before its timer stops automatically.'
-              );
-            }
-          }
+    const reachedTasks: Array<{ task: CycleTask; targetSeconds: number }> = [];
 
-          // Planned target auto-stop
-          if (totalElapsed >= targetSeconds) {
-            const lockKey = `${activeCycle.id}_${runningTask.id}_${targetSeconds}`;
-            if (!autoStopInFlightRef.current.has(lockKey)) {
-              autoStopInFlightRef.current.add(lockKey);
+    for (const runningTask of runningTasks) {
+      if (!runningTask.startedAtMs) continue;
+      const targetSeconds = getTaskTargetSeconds(runningTask);
+      if (targetSeconds <= 0) continue;
 
-              const stopAtTarget = async () => {
-                const remainingAtStart = Math.max(0, targetSeconds - runningTask.actualSeconds);
-                const exactStopMs = runningTask.startedAtMs! + remainingAtStart * 1000;
+      const delta = Math.max(0, Math.floor((now - runningTask.startedAtMs) / 1000));
+      const totalElapsed = runningTask.actualSeconds + delta;
+      const remaining = targetSeconds - totalElapsed;
 
-                let nextSessions = sessions;
-                const openSession = sessions.find(
-                  (s) =>
-                    s.cycleId === activeCycle.id &&
-                    s.taskId === runningTask.id &&
-                    s.endTimeMs === null
-                );
-                if (openSession) {
-                  const closed: SessionLog = {
-                    ...openSession,
-                    endTimeMs: Math.max(openSession.startTimeMs, exactStopMs),
-                    durationSeconds: Math.max(
-                      0,
-                      Math.floor(
-                        (Math.max(openSession.startTimeMs, exactStopMs) -
-                          openSession.startTimeMs) /
-                          1000
-                      )
-                    ),
-                    lastHeartbeatMs: exactStopMs,
-                  };
-                  await persistSession(closed);
-                  nextSessions = sessions.map((s) => (s.id === closed.id ? closed : s));
-                }
-
-                const updatedTasks = activeCycle.tasks.map((t) =>
-                  t.id === runningTask.id
-                    ? {
-                        ...t,
-                        status: 'PAUSED' as const,
-                        actualSeconds: targetSeconds,
-                        startedAtMs: null,
-                      }
-                    : t
-                );
-
-                const updatedCycle: Cycle = {
-                  ...activeCycle,
-                  status: 'ACTIVE',
-                  activeTaskId: null,
-                  lastHeartbeatMs: Date.now(),
-                  tasks: updatedTasks,
-                  updatedAtMs: Date.now(),
-                };
-                await persistCycle(updatedCycle);
-                await syncReportForCycle(updatedCycle, nextSessions);
-
-                pushToast({
-                  type: 'warning',
-                  title: `Planned Timer Finished: ${runningTask.name}`,
-                  description: `Stopped cleanly at ${formatCompactTimerSpan(
-                    targetSeconds
-                  )}. Add Extra Time if you need more, or click Complete.`,
-                });
-                playAlertTone('task-complete');
-                triggerDesktopBrowserNotification(
-                  `Task Timer Finished: ${runningTask.name}`,
-                  `Reached planned target (${formatCompactTimerSpan(
-                    targetSeconds
-                  )}). Add Extra Time or mark Complete.`
-                );
-              };
-
-              void stopAtTarget();
-            }
-          }
+      // 10-minute remaining chime + notification per task
+      if (targetSeconds > 600 && remaining > 0 && remaining <= 600) {
+        const warnKey = `${activeCycle.id}_${runningTask.id}_${targetSeconds}`;
+        if (!notified10MinRef.current.has(warnKey)) {
+          notified10MinRef.current.add(warnKey);
+          playAlertTone('task-10m');
+          pushToast({
+            type: 'warning',
+            title: `10 Minutes Left: ${runningTask.name}`,
+            description:
+              'Less than 10 minutes remain on your planned task timer. Wrap up or prepare Extra Time.',
+          });
+          triggerDesktopBrowserNotification(
+            `10 Minutes Remaining — ${runningTask.name}`,
+            'Wrap up this task before its timer stops automatically.'
+          );
         }
       }
+
+      if (totalElapsed >= targetSeconds) {
+        const lockKey = `${activeCycle.id}_${runningTask.id}_${targetSeconds}`;
+        if (!autoStopInFlightRef.current.has(lockKey)) {
+          autoStopInFlightRef.current.add(lockKey);
+          reachedTasks.push({ task: runningTask, targetSeconds });
+        }
+      }
+    }
+
+    if (reachedTasks.length > 0) {
+      const stopReachedTasks = async () => {
+        let nextSessions = [...sessions];
+        const stoppedMap = new Map<string, number>();
+
+        for (const { task, targetSeconds } of reachedTasks) {
+          const remainingAtStart = Math.max(0, targetSeconds - task.actualSeconds);
+          const exactStopMs = task.startedAtMs! + remainingAtStart * 1000;
+          stoppedMap.set(task.id, targetSeconds);
+
+          const openSession = nextSessions.find(
+            (s) =>
+              s.cycleId === activeCycle.id &&
+              s.taskId === task.id &&
+              s.endTimeMs === null
+          );
+          if (openSession) {
+            const closed: SessionLog = {
+              ...openSession,
+              endTimeMs: Math.max(openSession.startTimeMs, exactStopMs),
+              durationSeconds: Math.max(
+                0,
+                Math.floor(
+                  (Math.max(openSession.startTimeMs, exactStopMs) -
+                    openSession.startTimeMs) /
+                    1000
+                )
+              ),
+              lastHeartbeatMs: exactStopMs,
+            };
+            await persistSession(closed);
+            nextSessions = nextSessions.map((s) => (s.id === closed.id ? closed : s));
+          }
+        }
+
+        const updatedTasks = activeCycle.tasks.map((t) =>
+          stoppedMap.has(t.id)
+            ? {
+                ...t,
+                status: 'PAUSED' as const,
+                actualSeconds: stoppedMap.get(t.id)!,
+                startedAtMs: null,
+              }
+            : t
+        );
+        const remainingRunning = updatedTasks.find(
+          (t) => t.status === 'ACTIVE' && t.startedAtMs
+        );
+
+        const updatedCycle: Cycle = {
+          ...activeCycle,
+          status: 'ACTIVE',
+          activeTaskId: remainingRunning ? remainingRunning.id : null,
+          lastHeartbeatMs: Date.now(),
+          tasks: updatedTasks,
+          updatedAtMs: Date.now(),
+        };
+        await persistCycle(updatedCycle);
+        await syncReportForCycle(updatedCycle, nextSessions);
+
+        for (const { task, targetSeconds } of reachedTasks) {
+          pushToast({
+            type: 'warning',
+            title: `Planned Timer Finished: ${task.name}`,
+            description: `Stopped cleanly at ${formatCompactTimerSpan(
+              targetSeconds
+            )}. Add Extra Time if you need more, or click Complete.`,
+          });
+          playAlertTone('task-complete');
+          triggerDesktopBrowserNotification(
+            `Task Timer Finished: ${task.name}`,
+            `Reached planned target (${formatCompactTimerSpan(
+              targetSeconds
+            )}). Add Extra Time or mark Complete.`
+          );
+        }
+      };
+
+      void stopReachedTasks();
     }
 
     // Check 23rd-Hour milestone (final 1 hour before 24h cycle locks!)
@@ -1181,31 +1304,60 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         await startNewCycle(templateId);
         return;
       }
-      if (activeCycle.activeTaskId) {
-        await pauseActiveTask();
-      }
-      const { tasks, templateName, usedTemplateId } =
+
+      const { tasks: incomingTasks, templateName } =
         buildTasksFromTemplateId(templateId);
+
+      // NEVER overwrite started/logged/completed tasks; merge new template tasks safely into today's cycle
+      const existingTasks = activeCycle.tasks;
+      const existingNames = new Set(
+        existingTasks.map((t) => t.name.trim().toLowerCase())
+      );
+
+      const additions = incomingTasks.filter(
+        (t) => !existingNames.has(t.name.trim().toLowerCase())
+      );
+
+      if (additions.length === 0) {
+        pushToast({
+          type: 'info',
+          title: 'All Tasks Already in Today’s Queue',
+          description: `"${templateName}" tasks are already present on this cycle.`,
+        });
+        return;
+      }
+
+      const mergedTasks = [...existingTasks, ...additions].map((t, idx) => ({
+        ...t,
+        priority: idx + 1,
+      }));
+
+      const prevNames = (activeCycle.templateNameUsed || '')
+        .split(' + ')
+        .map((n) => n.trim())
+        .filter(Boolean);
+      if (!prevNames.includes(templateName)) {
+        prevNames.push(templateName);
+      }
 
       const updated: Cycle = {
         ...activeCycle,
-        tasks,
-        templateIdUsed: usedTemplateId,
-        templateNameUsed: templateName,
+        tasks: mergedTasks,
+        templateNameUsed: prevNames.join(' + ') || templateName,
         updatedAtMs: Date.now(),
       };
       await persistCycle(updated);
       await syncReportForCycle(updated, sessions);
       pushToast({
         type: 'success',
-        title: 'Queue Loaded from Template',
-        description: `Applied "${templateName}" to active cycle.`,
+        title: `Added "${templateName}" (+${additions.length} tasks)`,
+        description:
+          'All existing tasks and logged progress for today were preserved.',
       });
     },
     [
       activeCycle,
       startNewCycle,
-      pauseActiveTask,
       buildTasksFromTemplateId,
       persistCycle,
       syncReportForCycle,
@@ -1311,9 +1463,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const deleteActiveCycleTask = useCallback(
     async (taskId: string) => {
       if (!activeCycle) return;
-      if (activeCycle.activeTaskId === taskId) {
-        await pauseActiveTask();
+      const target = activeCycle.tasks.find((t) => t.id === taskId);
+      if (!target) return;
+
+      const hasSession = sessions.some(
+        (s) => s.cycleId === activeCycle.id && s.taskId === taskId
+      );
+      if (target.status !== 'IDLE' || target.actualSeconds > 0 || hasSession) {
+        pushToast({
+          type: 'warning',
+          title: 'Started Task Protected on This Day',
+          description:
+            'Once a task is started or logged today, it stays permanently in this 24h cycle and its Analytics reports.',
+        });
+        return;
       }
+
       const filtered = activeCycle.tasks
         .filter((t) => t.id !== taskId)
         .map((t, idx) => ({ ...t, priority: idx + 1 }));
@@ -1324,9 +1489,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       };
       await persistCycle(updated);
       await syncReportForCycle(updated, sessions);
-      pushToast({ type: 'info', title: 'Task removed from cycle' });
+      pushToast({ type: 'info', title: 'Unstarted task removed from cycle' });
     },
-    [activeCycle, pauseActiveTask, persistCycle, syncReportForCycle, sessions, pushToast]
+    [activeCycle, persistCycle, syncReportForCycle, sessions, pushToast]
   );
 
   const reorderActiveCycleTasks = useCallback(
@@ -1356,41 +1521,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const now = Date.now();
       if (now >= activeCycle.endsAtMs) return;
 
-      let nextSessions = [...sessions];
-      let nextTasks = [...activeCycle.tasks];
-
-      // Pause any other currently running task first
-      if (activeCycle.activeTaskId && activeCycle.activeTaskId !== taskId) {
-        const prevId = activeCycle.activeTaskId;
-        const openSession = nextSessions.find(
-          (s) => s.cycleId === activeCycle.id && s.taskId === prevId && s.endTimeMs === null
-        );
-        if (openSession) {
-          const closed: SessionLog = {
-            ...openSession,
-            endTimeMs: now,
-            durationSeconds: Math.max(0, Math.floor((now - openSession.startTimeMs) / 1000)),
-            lastHeartbeatMs: now,
-          };
-          await persistSession(closed);
-          nextSessions = nextSessions.map((s) => (s.id === closed.id ? closed : s));
-        }
-        nextTasks = nextTasks.map((t) => {
-          if (t.id !== prevId) return t;
-          const delta = t.startedAtMs
-            ? Math.max(0, Math.floor((now - t.startedAtMs) / 1000))
-            : 0;
-          return {
-            ...t,
-            status: 'PAUSED' as const,
-            actualSeconds: t.actualSeconds + delta,
-            startedAtMs: null,
-          };
-        });
-      }
-
-      const targetTask = nextTasks.find((t) => t.id === taskId);
+      const targetTask = activeCycle.tasks.find((t) => t.id === taskId);
       if (!targetTask) return;
+
+      // Do nothing if this exact task is already running simultaneously
+      if (targetTask.status === 'ACTIVE' && targetTask.startedAtMs) {
+        return;
+      }
 
       const targetSecs = getTaskTargetSeconds(targetTask);
       if (targetSecs > 0 && targetTask.actualSeconds >= targetSecs) {
@@ -1418,9 +1555,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         createdAtMs: now,
       };
       await persistSession(newSession);
-      nextSessions.push(newSession);
+      const nextSessions = [...sessions, newSession];
 
-      nextTasks = nextTasks.map((t) =>
+      // Keep other simultaneously running tasks ACTIVE!
+      const nextTasks = activeCycle.tasks.map((t) =>
         t.id === taskId
           ? {
               ...t,
@@ -1449,6 +1587,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       persistSession,
       persistCycle,
       syncReportForCycle,
+      pushToast,
     ]
   );
 
@@ -1489,9 +1628,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return completedTaskSnapshot;
       });
 
+      const remainingRunning = nextTasks.find(
+        (t) => t.status === 'ACTIVE' && t.startedAtMs
+      );
+
       const updatedCycle: Cycle = {
         ...activeCycle,
-        activeTaskId: activeCycle.activeTaskId === taskId ? null : activeCycle.activeTaskId,
+        activeTaskId: remainingRunning ? remainingRunning.id : null,
         status: activeCycle.status === 'PAUSED' ? 'ACTIVE' : activeCycle.status,
         tasks: nextTasks,
         updatedAtMs: now,

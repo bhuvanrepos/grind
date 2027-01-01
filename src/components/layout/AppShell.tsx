@@ -152,20 +152,25 @@ function HeaderLiveTaskPill({
   slotIndex: number;
 }) {
   const nowMs = useNowMs();
-  const liveRunningTask = useMemo(() => {
-    if (!activeCycle?.activeTaskId) return null;
-    const task = activeCycle.tasks.find((t) => t.id === activeCycle.activeTaskId);
-    if (!task) return null;
-    const delta = task.startedAtMs
-      ? Math.max(0, Math.floor((nowMs - task.startedAtMs) / 1000))
+  const liveRunningInfo = useMemo(() => {
+    if (!activeCycle) return null;
+    const running = activeCycle.tasks.filter(
+      (t) => t.status === 'ACTIVE' && t.startedAtMs
+    );
+    if (running.length === 0) return null;
+    const primary = running[0];
+    const delta = primary.startedAtMs
+      ? Math.max(0, Math.floor((nowMs - primary.startedAtMs) / 1000))
       : 0;
     return {
-      name: task.name,
-      seconds: task.actualSeconds + delta,
+      count: running.length,
+      name:
+        running.length > 1 ? `${running.length} Running` : primary.name,
+      seconds: primary.actualSeconds + delta,
     };
   }, [activeCycle, nowMs]);
 
-  if (liveRunningTask) {
+  if (liveRunningInfo) {
     return (
       <button
         type="button"
@@ -174,9 +179,9 @@ function HeaderLiveTaskPill({
       >
         <span className="w-2 h-2 rounded-full bg-accent-cyan animate-ping shrink-0" />
         <span className="hidden xl:inline max-w-[90px] truncate">
-          {liveRunningTask.name}
+          {liveRunningInfo.name}
         </span>
-        <span>{formatDurationHMS(liveRunningTask.seconds)}</span>
+        <span>{formatDurationHMS(liveRunningInfo.seconds)}</span>
       </button>
     );
   }

@@ -204,7 +204,7 @@ export function TemplatesHubPage() {
                   }}
                 >
                   <Zap className="w-3.5 h-3.5" />
-                  Load into Command Center
+                  Add to Today&apos;s Cycle
                 </MagneticButton>
 
                 <div className="flex items-center gap-2">
