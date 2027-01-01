@@ -3,13 +3,16 @@ import { AnimatePresence, motion } from 'framer-motion';
 import {
   Bookmark,
   Calendar,
+  Check,
   ChevronDown,
   Copy,
+  Download,
   Edit3,
   ExternalLink,
   FileText,
   Globe,
   HelpCircle,
+  Image as ImageIcon,
   Lock,
   Plus,
   Search,
@@ -20,6 +23,7 @@ import {
   Trash2,
   Upload,
   User,
+  X,
 } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { useToast } from '../contexts/ToastContext';
@@ -69,33 +73,255 @@ const DEMO_UNIVERSAL_ENTRY: UniversalVaultLink = {
   updatedAtMs: Date.now() - 86400000,
 };
 
-function UniversalPdfActions({
+function inferAttachmentKind(
+  explicit?: 'pdf' | 'image',
+  fileName?: string,
+  url?: string
+): 'pdf' | 'image' {
+  if (explicit === 'image' || explicit === 'pdf') return explicit;
+  const probe = `${fileName || ''} ${url || ''}`.toLowerCase();
+  if (
+    probe.startsWith('data:image/') ||
+    /\.(png|jpe?g|webp|gif|bmp|svg)(\b|$|\?)/.test(probe)
+  ) {
+    return 'image';
+  }
+  return 'pdf';
+}
+
+async function copyImageToSystemClipboard(resolvedUrl: string): Promise<boolean> {
+  if (
+    typeof ClipboardItem === 'undefined' ||
+    !navigator.clipboard ||
+    typeof navigator.clipboard.write !== 'function'
+  ) {
+    return false;
+  }
+
+  try {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    await new Promise<void>((resolve, reject) => {
+      img.onload = () => resolve();
+      img.onerror = () => reject(new Error('Image decode failed'));
+      img.src = resolvedUrl;
+    });
+
+    const canvas = document.createElement('canvas');
+    canvas.width = img.naturalWidth || img.width || 1;
+    canvas.height = img.naturalHeight || img.height || 1;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return false;
+    ctx.drawImage(img, 0, 0);
+
+    const pngBlob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob((b) => resolve(b), 'image/png')
+    );
+    if (!pngBlob) return false;
+
+    await navigator.clipboard.write([
+      new ClipboardItem({ 'image/png': pngBlob }),
+    ]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function triggerFileDownload(resolvedUrl: string, fileName: string) {
+  try {
+    const res = await fetch(resolvedUrl);
+    const blob = await res.blob();
+    const objectUrl = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = objectUrl;
+    link.download = fileName;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+  } catch {
+    const link = document.createElement('a');
+    link.href = resolvedUrl;
+    link.download = fileName;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  }
+}
+
+function VaultAttachmentActions({
   rawUrl,
   fileName,
+  attachmentType,
+  title,
+  onOpenImagePreview,
 }: {
   rawUrl?: string;
   fileName?: string;
+  attachmentType?: 'pdf' | 'image';
+  title: string;
+  onOpenImagePreview?: (resolvedUrl: string, fileName: string) => void;
 }) {
   const resolved = useResolvedMediaUrl(rawUrl);
+  const { pushToast } = useToast();
+  const [copied, setCopied] = useState(false);
+
+  const kind = inferAttachmentKind(attachmentType, fileName, rawUrl);
+  const targetUrl = resolved || rawUrl || '';
+  const safeFileName =
+    fileName || (kind === 'image' ? 'vault-photo.png' : 'vault-document.pdf');
+
   if (!rawUrl) {
     return (
       <div className="rounded-xl bg-white/[0.04] border border-dashed border-white/15 px-3 py-2 flex items-center gap-2 text-xs text-slate-300">
-        <FileText className="w-4 h-4 text-accent-amber shrink-0" />
-        <span className="truncate">{fileName || 'Demo PDF Attachment Preview'}</span>
+        {kind === 'image' ? (
+          <ImageIcon className="w-4 h-4 text-accent-cyan shrink-0" />
+        ) : (
+          <FileText className="w-4 h-4 text-accent-amber shrink-0" />
+        )}
+        <span className="truncate">{fileName || 'Demo Attachment Preview'}</span>
       </div>
     );
   }
+
+  const handleCopy = async () => {
+    if (!targetUrl) return;
+    let success = false;
+    if (kind === 'image') {
+      success = await copyImageToSystemClipboard(targetUrl);
+    }
+
+    if (success) {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+      pushToast({
+        type: 'success',
+        title: 'Photo Copied to Clipboard',
+        description: `Ready to paste (${safeFileName}) directly into Gemini, Notion, or Docs.`,
+      });
+      return;
+    }
+
+    // Fallback for PDFs or browsers without ClipboardItem image support: copy shareable file metadata / link
+    try {
+      const clipText = targetUrl.startsWith('http')
+        ? `${title} (${safeFileName}): ${targetUrl}`
+        : `${title} — ${safeFileName} (${kind.toUpperCase()} attached in G.R.I.N.D Vault)`;
+      await navigator.clipboard.writeText(clipText);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+      pushToast({
+        type: 'success',
+        title:
+          kind === 'pdf'
+            ? 'PDF Reference Copied to Clipboard'
+            : 'Attachment Details Copied',
+        description:
+          kind === 'pdf'
+            ? 'Browsers restrict copying raw binary PDFs to clipboard — link/reference copied instead. Use Download for the file.'
+            : 'Copied image reference to clipboard.',
+      });
+    } catch {
+      pushToast({
+        type: 'error',
+        title: 'Clipboard Copy Blocked',
+        description: 'Use Download to save this file directly.',
+      });
+    }
+  };
+
   return (
-    <a
-      href={resolved || rawUrl}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="inline-flex items-center gap-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/45 px-3 py-2 text-xs font-semibold text-amber-100 transition-colors"
-    >
-      <FileText className="w-4 h-4 text-accent-amber shrink-0" />
-      <span className="truncate max-w-[220px]">{fileName || 'Open Attached PDF'}</span>
-      <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-    </a>
+    <div className="rounded-xl bg-white/[0.04] border border-white/10 p-2.5 space-y-2.5">
+      {kind === 'image' && resolved && (
+        <button
+          type="button"
+          onClick={() => onOpenImagePreview?.(resolved, safeFileName)}
+          className="block w-full rounded-lg overflow-hidden border border-white/10 bg-black/50 group relative"
+        >
+          <img
+            src={resolved}
+            alt={safeFileName}
+            className="w-full max-h-44 object-cover group-hover:scale-[1.02] transition-transform duration-300"
+          />
+          <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded-full bg-black/75 border border-white/20 text-[10px] font-mono text-white">
+            Click to Zoom
+          </span>
+        </button>
+      )}
+
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          {kind === 'image' ? (
+            <ImageIcon className="w-4 h-4 text-accent-cyan shrink-0" />
+          ) : (
+            <FileText className="w-4 h-4 text-accent-amber shrink-0" />
+          )}
+          <span className="text-xs font-medium text-slate-200 truncate max-w-[200px]">
+            {safeFileName}
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          {kind === 'image' && resolved && onOpenImagePreview ? (
+            <button
+              type="button"
+              onClick={() => onOpenImagePreview(resolved, safeFileName)}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-accent-cyan/15 hover:bg-accent-cyan/25 border border-accent-cyan/40 text-[11px] font-semibold text-accent-cyan"
+            >
+              <ExternalLink className="w-3 h-3" />
+              View
+            </button>
+          ) : (
+            <a
+              href={targetUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/40 text-[11px] font-semibold text-amber-100"
+            >
+              <ExternalLink className="w-3 h-3" />
+              Open
+            </a>
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              if (!targetUrl) return;
+              void triggerFileDownload(targetUrl, safeFileName);
+              pushToast({
+                type: 'success',
+                title: 'Downloading File',
+                description: safeFileName,
+              });
+            }}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-accent-emerald/15 hover:bg-accent-emerald/25 border border-accent-emerald/40 text-[11px] font-semibold text-accent-emerald"
+          >
+            <Download className="w-3 h-3" />
+            Download
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleCopy()}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 text-[11px] font-semibold text-white"
+          >
+            {copied ? (
+              <Check className="w-3 h-3 text-accent-emerald" />
+            ) : (
+              <Copy className="w-3 h-3 text-slate-200" />
+            )}
+            {copied
+              ? 'Copied'
+              : kind === 'image'
+                ? 'Copy Photo'
+                : 'Copy'}
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -141,6 +367,12 @@ export function VaultPage() {
   const [tagsRaw, setTagsRaw] = useState('');
   const [isImportantDraft, setIsImportantDraft] = useState(false);
   const [supplemental, setSupplemental] = useState<SupplementalLink[]>([]);
+  const [personalFile, setPersonalFile] = useState<File | null>(null);
+  const [personalUploading, setPersonalUploading] = useState(false);
+  const [lightboxImage, setLightboxImage] = useState<{
+    url: string;
+    fileName: string;
+  } | null>(null);
 
   // Universal modal state
   const [uniModalOpen, setUniModalOpen] = useState(false);
@@ -261,6 +493,7 @@ export function VaultPage() {
     setEditing(null);
     setTitle('');
     setPrimaryUrl('');
+    setPersonalFile(null);
     setCategory('Tech & Engineering');
     setNotes('');
     setTagsRaw('');
@@ -272,7 +505,8 @@ export function VaultPage() {
   const openEditPersonal = (item: VaultLink) => {
     setEditing(item);
     setTitle(item.title);
-    setPrimaryUrl(item.primaryUrl);
+    setPrimaryUrl(item.primaryUrl || '');
+    setPersonalFile(null);
     setCategory(item.category);
     setNotes(item.notes);
     setTagsRaw(item.tags.join(', '));
@@ -283,24 +517,68 @@ export function VaultPage() {
 
   const handleSavePersonal = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim() || !primaryUrl.trim()) return;
-    const tags = tagsRaw
-      .split(',')
-      .map((t) => t.trim())
-      .filter(Boolean);
-    await saveVaultLink({
-      id: editing?.id || createId('vault'),
-      title: title.trim(),
-      primaryUrl: primaryUrl.trim(),
-      category,
-      notes: notes.trim(),
-      tags,
-      isImportant: isImportantDraft,
-      supplementalLinks: supplemental.filter((s) => s.label.trim() && s.url.trim()),
-      dateAddedMs: editing?.dateAddedMs || Date.now(),
-      updatedAtMs: Date.now(),
-    });
-    setModalOpen(false);
+    if (!user || !title.trim()) return;
+    if (!primaryUrl.trim() && !personalFile && !editing?.attachmentUrl) {
+      pushToast({
+        type: 'error',
+        title: 'Link, Photo, or PDF Required',
+        description: 'Enter a URL, attach a photo/PDF, or both.',
+      });
+      return;
+    }
+
+    setPersonalUploading(true);
+    try {
+      let attachmentUrl = editing?.attachmentUrl;
+      let attachmentStoragePath = editing?.attachmentStoragePath;
+      let attachmentFileName = editing?.attachmentFileName;
+      let attachmentType = editing?.attachmentType;
+
+      if (personalFile) {
+        const isImg = personalFile.type.startsWith('image/') ||
+          /\.(png|jpe?g|webp|gif|bmp)$/i.test(personalFile.name);
+        const uploaded = await uploadUserFile({
+          uid: user.uid,
+          folder: 'vault',
+          file: personalFile,
+          fileNamePrefix: isImg ? 'pv_img' : 'pv_pdf',
+        });
+        attachmentUrl = uploaded.url;
+        attachmentStoragePath = uploaded.storagePath;
+        attachmentFileName = personalFile.name;
+        attachmentType = isImg ? 'image' : 'pdf';
+      }
+
+      const tags = tagsRaw
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean);
+      await saveVaultLink({
+        id: editing?.id || createId('vault'),
+        title: title.trim(),
+        primaryUrl: primaryUrl.trim(),
+        attachmentUrl,
+        attachmentStoragePath,
+        attachmentFileName,
+        attachmentType,
+        category,
+        notes: notes.trim(),
+        tags,
+        isImportant: isImportantDraft,
+        supplementalLinks: supplemental.filter((s) => s.label.trim() && s.url.trim()),
+        dateAddedMs: editing?.dateAddedMs || Date.now(),
+        updatedAtMs: Date.now(),
+      });
+      setModalOpen(false);
+    } catch (err) {
+      pushToast({
+        type: 'error',
+        title: 'Save Failed',
+        description: err instanceof Error ? err.message : 'Unable to save vault entry.',
+      });
+    } finally {
+      setPersonalUploading(false);
+    }
   };
 
   const openNewUniversal = () => {
@@ -344,8 +622,8 @@ export function VaultPage() {
     if (!uniUrl.trim() && !uniPdfFile && !editingUni?.pdfUrl) {
       pushToast({
         type: 'error',
-        title: 'Link or PDF Required',
-        description: 'Provide a primary URL, upload a PDF, or both.',
+        title: 'Link, Photo, or PDF Required',
+        description: 'Provide a primary URL, upload a photo/PDF, or both.',
       });
       return;
     }
@@ -355,17 +633,22 @@ export function VaultPage() {
       let pdfUrl = editingUni?.pdfUrl;
       let pdfStoragePath = editingUni?.pdfStoragePath;
       let pdfFileName = editingUni?.pdfFileName;
+      let attachmentType = editingUni?.attachmentType;
 
       if (uniPdfFile) {
+        const isImg =
+          uniPdfFile.type.startsWith('image/') ||
+          /\.(png|jpe?g|webp|gif|bmp)$/i.test(uniPdfFile.name);
         const uploaded = await uploadUserFile({
           uid: user.uid,
           folder: 'universalVault',
           file: uniPdfFile,
-          fileNamePrefix: 'uv_pdf',
+          fileNamePrefix: isImg ? 'uv_img' : 'uv_pdf',
         });
         pdfUrl = uploaded.url;
         pdfStoragePath = uploaded.storagePath;
         pdfFileName = uniPdfFile.name;
+        attachmentType = isImg ? 'image' : 'pdf';
       }
 
       const tags = uniTagsRaw
@@ -380,6 +663,7 @@ export function VaultPage() {
         pdfUrl,
         pdfStoragePath,
         pdfFileName,
+        attachmentType,
         category: uniCat,
         notes: uniNotes.trim(),
         additionalData: uniExtraData.trim() || undefined,
@@ -669,15 +953,31 @@ export function VaultPage() {
                         <h3 className="text-base font-bold text-white leading-snug">
                           {item.title}
                         </h3>
-                        <a
-                          href={item.primaryUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-xs text-accent-cyan hover:underline inline-flex items-center gap-1 mt-1 max-w-full truncate"
-                        >
-                          <span className="truncate">{item.primaryUrl}</span>
-                          <ExternalLink className="w-3 h-3 shrink-0" />
-                        </a>
+                        {item.primaryUrl && (
+                          <a
+                            href={item.primaryUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-xs text-accent-cyan hover:underline inline-flex items-center gap-1 mt-1 max-w-full truncate"
+                          >
+                            <span className="truncate">{item.primaryUrl}</span>
+                            <ExternalLink className="w-3 h-3 shrink-0" />
+                          </a>
+                        )}
+
+                        {(item.attachmentUrl || item.attachmentFileName) && (
+                          <div className="mt-3">
+                            <VaultAttachmentActions
+                              rawUrl={item.attachmentUrl}
+                              fileName={item.attachmentFileName}
+                              attachmentType={item.attachmentType}
+                              title={item.title}
+                              onOpenImagePreview={(url, fileName) =>
+                                setLightboxImage({ url, fileName })
+                              }
+                            />
+                          </div>
+                        )}
 
                         {item.notes && (
                           <p className="text-xs text-slate-300 mt-3 leading-relaxed">
@@ -720,14 +1020,20 @@ export function VaultPage() {
                       </div>
 
                       <div className="flex items-center justify-between pt-4 mt-4 border-t border-white/10">
-                        <button
-                          type="button"
-                          onClick={() => void copyUrl(item.primaryUrl)}
-                          className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-300 hover:text-accent-cyan"
-                        >
-                          <Copy className="w-3.5 h-3.5" />
-                          Copy URL
-                        </button>
+                        {item.primaryUrl ? (
+                          <button
+                            type="button"
+                            onClick={() => void copyUrl(item.primaryUrl)}
+                            className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-300 hover:text-accent-cyan"
+                          >
+                            <Copy className="w-3.5 h-3.5" />
+                            Copy URL
+                          </button>
+                        ) : (
+                          <span className="text-[11px] font-mono text-slate-500">
+                            {item.attachmentType === 'image' ? 'Photo Asset' : 'PDF Document'}
+                          </span>
+                        )}
                         <div className="flex items-center gap-1">
                           <button
                             type="button"
@@ -869,9 +1175,32 @@ export function VaultPage() {
                               {formatDateTimeReadable(item.dateAddedMs)}
                             </span>
                             {(item.pdfUrl || item.pdfFileName) && (
-                              <span className="inline-flex items-center gap-1 text-amber-200">
-                                <FileText className="w-3 h-3" />
-                                PDF Included
+                              <span
+                                className={`inline-flex items-center gap-1 ${
+                                  inferAttachmentKind(
+                                    item.attachmentType,
+                                    item.pdfFileName,
+                                    item.pdfUrl
+                                  ) === 'image'
+                                    ? 'text-accent-cyan'
+                                    : 'text-amber-200'
+                                }`}
+                              >
+                                {inferAttachmentKind(
+                                  item.attachmentType,
+                                  item.pdfFileName,
+                                  item.pdfUrl
+                                ) === 'image' ? (
+                                  <>
+                                    <ImageIcon className="w-3 h-3" />
+                                    Photo Included
+                                  </>
+                                ) : (
+                                  <>
+                                    <FileText className="w-3 h-3" />
+                                    PDF Included
+                                  </>
+                                )}
                               </span>
                             )}
                             {!isExpanded && (
@@ -916,9 +1245,14 @@ export function VaultPage() {
                                 )}
 
                                 {(item.pdfUrl || item.pdfFileName) && (
-                                  <UniversalPdfActions
+                                  <VaultAttachmentActions
                                     rawUrl={item.pdfUrl}
                                     fileName={item.pdfFileName}
+                                    attachmentType={item.attachmentType}
+                                    title={item.title}
+                                    onOpenImagePreview={(url, fileName) =>
+                                      setLightboxImage({ url, fileName })
+                                    }
                                   />
                                 )}
 
@@ -1038,18 +1372,38 @@ export function VaultPage() {
             </div>
           </div>
 
-          <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1">
-              Primary URL *
-            </label>
-            <input
-              required
-              type="url"
-              value={primaryUrl}
-              onChange={(e) => setPrimaryUrl(e.target.value)}
-              placeholder="https://..."
-              className="w-full rounded-xl bg-black/40 border border-white/10 px-3 py-2 text-sm text-white"
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-300 mb-1">
+                Primary URL (Optional if Photo/PDF uploaded)
+              </label>
+              <input
+                type="url"
+                value={primaryUrl}
+                onChange={(e) => setPrimaryUrl(e.target.value)}
+                placeholder="https://..."
+                className="w-full rounded-xl bg-black/40 border border-white/10 px-3 py-2 text-sm text-white"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-300 mb-1">
+                Attach Photo or PDF (Optional)
+              </label>
+              <label className="flex items-center gap-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-dashed border-white/20 px-3 py-2 text-xs text-slate-200 cursor-pointer">
+                <Upload className="w-4 h-4 text-accent-cyan shrink-0" />
+                <span className="truncate">
+                  {personalFile
+                    ? personalFile.name
+                    : editing?.attachmentFileName || 'Choose Photo or PDF'}
+                </span>
+                <input
+                  type="file"
+                  accept="application/pdf,image/*"
+                  className="sr-only"
+                  onChange={(e) => setPersonalFile(e.target.files?.[0] || null)}
+                />
+              </label>
+            </div>
           </div>
 
           <div>
@@ -1154,8 +1508,8 @@ export function VaultPage() {
             <MagneticButton variant="ghost" onClick={() => setModalOpen(false)}>
               Cancel
             </MagneticButton>
-            <MagneticButton type="submit" variant="cyan">
-              Save Entry
+            <MagneticButton type="submit" variant="cyan" disabled={personalUploading}>
+              {personalUploading ? 'Uploading...' : 'Save Entry'}
             </MagneticButton>
           </div>
         </form>
@@ -1205,7 +1559,7 @@ export function VaultPage() {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-medium text-slate-300 mb-1">
-                Link URL (Optional if PDF uploaded)
+                Link URL (Optional if Photo/PDF uploaded)
               </label>
               <input
                 type="url"
@@ -1217,18 +1571,18 @@ export function VaultPage() {
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-300 mb-1">
-                Attach PDF (Optional if Link entered)
+                Attach Photo or PDF (Optional if Link entered)
               </label>
               <label className="flex items-center gap-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-dashed border-white/20 px-3 py-2 text-xs text-slate-200 cursor-pointer">
                 <Upload className="w-4 h-4 text-accent-amber shrink-0" />
                 <span className="truncate">
                   {uniPdfFile
                     ? uniPdfFile.name
-                    : editingUni?.pdfFileName || 'Choose PDF File'}
+                    : editingUni?.pdfFileName || 'Choose Photo or PDF'}
                 </span>
                 <input
                   type="file"
-                  accept="application/pdf"
+                  accept="application/pdf,image/*"
                   className="sr-only"
                   onChange={(e) => setUniPdfFile(e.target.files?.[0] || null)}
                 />
@@ -1337,6 +1691,77 @@ export function VaultPage() {
           </div>
         </form>
       </ModalDrawer>
+
+      {/* Fullscreen Vault Photo Lightbox with Download & Copy Photo to Clipboard */}
+      {lightboxImage && (
+        <div
+          onClick={() => setLightboxImage(null)}
+          className="fixed inset-0 z-[80] bg-black/85 backdrop-blur-md flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="obsidian-glass-elevated specular-border rounded-3xl max-w-4xl w-full p-4 space-y-3 shadow-2xl"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <ImageIcon className="w-4 h-4 text-accent-cyan shrink-0" />
+                <span className="text-xs sm:text-sm font-semibold text-white truncate">
+                  {lightboxImage.fileName}
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    void triggerFileDownload(lightboxImage.url, lightboxImage.fileName);
+                    pushToast({
+                      type: 'success',
+                      title: 'Downloading Photo',
+                      description: lightboxImage.fileName,
+                    });
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-accent-emerald/20 hover:bg-accent-emerald/30 border border-accent-emerald/40 text-xs font-semibold text-accent-emerald"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Download
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const ok = await copyImageToSystemClipboard(lightboxImage.url);
+                    pushToast({
+                      type: ok ? 'success' : 'warning',
+                      title: ok ? 'Photo Copied to Clipboard' : 'Direct Copy Unavailable',
+                      description: ok
+                        ? 'Paste with Ctrl+V into any chat, doc, or note app.'
+                        : 'Use Download to save this photo directly.',
+                    });
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-accent-cyan/20 hover:bg-accent-cyan/30 border border-accent-cyan/40 text-xs font-semibold text-accent-cyan"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  Copy Photo
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLightboxImage(null)}
+                  aria-label="Close photo preview"
+                  className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-slate-200"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+            <div className="rounded-2xl overflow-hidden bg-black/60 border border-white/10 flex items-center justify-center max-h-[75vh]">
+              <img
+                src={lightboxImage.url}
+                alt={lightboxImage.fileName}
+                className="max-h-[75vh] w-auto object-contain"
+              />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

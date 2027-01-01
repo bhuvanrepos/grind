@@ -151,6 +151,10 @@ export interface VaultLink {
   uid: string;
   title: string;
   primaryUrl: string;
+  attachmentUrl?: string;
+  attachmentStoragePath?: string;
+  attachmentFileName?: string;
+  attachmentType?: 'pdf' | 'image';
   category: VaultCategory;
   notes: string;
   tags: string[];
@@ -169,6 +173,7 @@ export interface UniversalVaultLink {
   pdfUrl?: string;
   pdfStoragePath?: string;
   pdfFileName?: string;
+  attachmentType?: 'pdf' | 'image';
   category: VaultCategory;
   notes: string;
   additionalData?: string;

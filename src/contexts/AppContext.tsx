@@ -1821,6 +1821,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const deleteVaultLink = useCallback(
     async (linkId: string) => {
       if (!currentUser) return;
+      const target = vaultLinks.find((v) => v.id === linkId);
+      if (target?.attachmentStoragePath) {
+        await deleteUserStorageFile(target.attachmentStoragePath);
+      }
       if (sandboxMode) {
         setVaultLinks((prev) => prev.filter((v) => v.id !== linkId));
       } else {
@@ -1828,7 +1832,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
       pushToast({ type: 'info', title: 'Vault entry removed' });
     },
-    [currentUser, sandboxMode, pushToast]
+    [currentUser, vaultLinks, sandboxMode, pushToast]
   );
 
   const saveMotivationItem = useCallback(

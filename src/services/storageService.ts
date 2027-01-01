@@ -280,7 +280,7 @@ export async function resolveMediaUrl(url?: string): Promise<string | undefined>
 
 export async function uploadUserFile(params: {
   uid: string; // Authenticated user's unique Firebase UID
-  folder: 'lockscreens' | 'assets' | 'motivation' | 'universalVault';
+  folder: 'lockscreens' | 'assets' | 'motivation' | 'universalVault' | 'vault';
   file: File;
   fileNamePrefix?: string;
   maxInlineChars?: number;
