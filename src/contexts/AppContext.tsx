@@ -25,6 +25,7 @@ import {
   fetchServerAnchoredNowMs,
   removeAssetDoc,
   removeMotivationMedia,
+  removeSessionDoc,
   removeTemplate,
   removeUniversalDate,
   removeUniversalVaultLink,
@@ -1536,36 +1537,56 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const deleteActiveCycleTask = useCallback(
     async (taskId: string) => {
-      if (!activeCycle) return;
+      if (!activeCycle || !currentUser) return;
       const target = activeCycle.tasks.find((t) => t.id === taskId);
       if (!target) return;
 
-      const hasSession = sessions.some(
+      const taskSessions = sessions.filter(
         (s) => s.cycleId === activeCycle.id && s.taskId === taskId
       );
-      if (target.status !== 'IDLE' || target.actualSeconds > 0 || hasSession) {
-        pushToast({
-          type: 'warning',
-          title: 'Started Task Protected on This Day',
-          description:
-            'Once a task is started or logged today, it stays permanently in this 24h cycle and its Analytics reports.',
-        });
-        return;
+      const nextSessions = sessions.filter(
+        (s) => !(s.cycleId === activeCycle.id && s.taskId === taskId)
+      );
+
+      if (taskSessions.length > 0) {
+        if (sandboxMode) {
+          setSessions(nextSessions);
+        } else {
+          await Promise.all(
+            taskSessions.map((s) => removeSessionDoc(currentUser.uid, s.id))
+          );
+          setSessions(nextSessions);
+        }
       }
 
       const filtered = activeCycle.tasks
         .filter((t) => t.id !== taskId)
         .map((t, idx) => ({ ...t, priority: idx + 1 }));
+      const nextRunning = filtered.find(
+        (t) => t.status === 'ACTIVE' && t.startedAtMs
+      );
+
       const updated: Cycle = {
         ...activeCycle,
+        activeTaskId:
+          activeCycle.activeTaskId === taskId
+            ? nextRunning?.id || null
+            : activeCycle.activeTaskId,
         tasks: filtered,
         updatedAtMs: Date.now(),
       };
       await persistCycle(updated);
-      await syncReportForCycle(updated, sessions);
-      pushToast({ type: 'info', title: 'Unstarted task removed from cycle' });
+      await syncReportForCycle(updated, nextSessions);
+      pushToast({
+        type: 'info',
+        title: `Deleted Task: ${target.name}`,
+        description:
+          taskSessions.length > 0
+            ? 'Removed task and its logged sessions from today’s cycle & report.'
+            : 'Removed task from active queue.',
+      });
     },
-    [activeCycle, persistCycle, syncReportForCycle, sessions, pushToast]
+    [activeCycle, currentUser, sessions, sandboxMode, persistCycle, syncReportForCycle, pushToast]
   );
 
   const reorderActiveCycleTasks = useCallback(

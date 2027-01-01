@@ -231,6 +231,14 @@ export async function upsertSession(
   );
 }
 
+export async function removeSessionDoc(
+  workspaceId: string,
+  sessionId: string
+): Promise<void> {
+  if (!db) return;
+  await deleteDoc(workspaceDoc(workspaceId, 'sessions', sessionId));
+}
+
 export function subscribeReports(
   workspaceId: string,
   onData: (reports: CycleReport[]) => void

@@ -133,6 +133,8 @@ export function CommandCenterPage() {
   const [emergencyOpen, setEmergencyOpen] = useState(false);
   const [emergencyMode, setEmergencyMode] = useState<string>('');
   const [emergencyReason, setEmergencyReason] = useState('');
+  const [confirmDeleteTask, setConfirmDeleteTask] = useState<CycleTask | null>(null);
+  const [deletingTask, setDeletingTask] = useState(false);
 
   const lastFinishedCycle = useMemo(
     () =>
@@ -1055,7 +1057,7 @@ export function CommandCenterPage() {
                             </button>
                             <button
                               type="button"
-                              onClick={() => void deleteActiveCycleTask(task.id)}
+                              onClick={() => setConfirmDeleteTask(task)}
                               aria-label="Delete task"
                               className="p-2 rounded-lg text-slate-400 hover:text-accent-crimson hover:bg-white/10 transition-colors"
                             >
@@ -1387,6 +1389,61 @@ export function CommandCenterPage() {
             </MagneticButton>
           </div>
         </form>
+      </ModalDrawer>
+
+      {/* Confirm Delete Task Alert Modal */}
+      <ModalDrawer
+        open={Boolean(confirmDeleteTask)}
+        onClose={() => !deletingTask && setConfirmDeleteTask(null)}
+        title="Confirm Delete"
+        subtitle="Are you sure you want to remove this task from today's cycle?"
+        icon={<AlertOctagon className="w-5 h-5 text-accent-crimson" />}
+      >
+        {confirmDeleteTask && (
+          <div className="space-y-4">
+            <div className="rounded-2xl bg-accent-crimson/10 border border-accent-crimson/35 p-4 space-y-1.5 text-xs">
+              <div className="text-sm font-bold text-white">
+                {confirmDeleteTask.name}
+              </div>
+              <div className="font-mono text-amber-200">
+                Status: {confirmDeleteTask.status} • Logged:{' '}
+                {formatSecondsReadable(confirmDeleteTask.actualSeconds)} / Plan{' '}
+                {formatCompactTimerSpan(getTaskTargetSeconds(confirmDeleteTask))}
+              </div>
+              <p className="text-slate-300 pt-1 leading-relaxed">
+                Confirming delete will permanently remove this task and any timer sessions recorded for it in this 24-hour cycle and report.
+              </p>
+            </div>
+
+            <div className="flex justify-end gap-2.5 pt-2">
+              <MagneticButton
+                variant="ghost"
+                className="rounded-full"
+                disabled={deletingTask}
+                onClick={() => setConfirmDeleteTask(null)}
+              >
+                Cancel
+              </MagneticButton>
+              <MagneticButton
+                variant="crimson"
+                className="rounded-full"
+                disabled={deletingTask}
+                onClick={async () => {
+                  setDeletingTask(true);
+                  try {
+                    await deleteActiveCycleTask(confirmDeleteTask.id);
+                    setConfirmDeleteTask(null);
+                  } finally {
+                    setDeletingTask(false);
+                  }
+                }}
+              >
+                <Trash2 className="w-4 h-4" />
+                {deletingTask ? 'Deleting...' : 'Confirm Delete'}
+              </MagneticButton>
+            </div>
+          </div>
+        )}
       </ModalDrawer>
     </div>
   );

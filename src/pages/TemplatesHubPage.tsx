@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Reorder } from 'framer-motion';
 import {
+  AlertOctagon,
   Clock,
   Copy,
   Edit3,
@@ -39,6 +40,9 @@ export function TemplatesHubPage() {
   const [description, setDescription] = useState('');
   const [tasks, setTasks] = useState<TemplateTaskItem[]>([]);
   const [expandedTimerTaskId, setExpandedTimerTaskId] = useState<string | null>(null);
+  const [confirmDeleteTemplate, setConfirmDeleteTemplate] =
+    useState<TaskTemplate | null>(null);
+  const [deletingTemplate, setDeletingTemplate] = useState(false);
 
   const openCreate = () => {
     const firstId = createId('titem');
@@ -228,7 +232,7 @@ export function TemplatesHubPage() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => void deleteTemplate(tpl.id)}
+                        onClick={() => setConfirmDeleteTemplate(tpl)}
                         aria-label="Delete template"
                         className="p-2 rounded-xl bg-white/5 hover:bg-white/10 text-slate-400 hover:text-accent-crimson"
                       >
@@ -436,6 +440,59 @@ export function TemplatesHubPage() {
             </MagneticButton>
           </div>
         </form>
+      </ModalDrawer>
+
+      {/* Confirm Delete Template Alert Modal */}
+      <ModalDrawer
+        open={Boolean(confirmDeleteTemplate)}
+        onClose={() => !deletingTemplate && setConfirmDeleteTemplate(null)}
+        title="Confirm Delete"
+        subtitle="Are you sure you want to delete this custom template?"
+        icon={<AlertOctagon className="w-5 h-5 text-accent-crimson" />}
+      >
+        {confirmDeleteTemplate && (
+          <div className="space-y-4">
+            <div className="rounded-2xl bg-accent-crimson/10 border border-accent-crimson/35 p-4 space-y-1.5 text-xs">
+              <div className="text-sm font-bold text-white">
+                {confirmDeleteTemplate.name}
+              </div>
+              <div className="font-mono text-amber-200">
+                {confirmDeleteTemplate.tasks.length} task(s)
+              </div>
+              <p className="text-slate-300 pt-1 leading-relaxed">
+                This removes the template preset permanently. Tasks already started or queued on your active 24h cycle remain untouched unless deleted individually.
+              </p>
+            </div>
+
+            <div className="flex justify-end gap-2.5 pt-2">
+              <MagneticButton
+                variant="ghost"
+                className="rounded-full"
+                disabled={deletingTemplate}
+                onClick={() => setConfirmDeleteTemplate(null)}
+              >
+                Cancel
+              </MagneticButton>
+              <MagneticButton
+                variant="crimson"
+                className="rounded-full"
+                disabled={deletingTemplate}
+                onClick={async () => {
+                  setDeletingTemplate(true);
+                  try {
+                    await deleteTemplate(confirmDeleteTemplate.id);
+                    setConfirmDeleteTemplate(null);
+                  } finally {
+                    setDeletingTemplate(false);
+                  }
+                }}
+              >
+                <Trash2 className="w-4 h-4" />
+                {deletingTemplate ? 'Deleting...' : 'Confirm Delete'}
+              </MagneticButton>
+            </div>
+          </div>
+        )}
       </ModalDrawer>
     </div>
   );
