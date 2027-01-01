@@ -51,6 +51,16 @@ service cloud.firestore {
         && resource.data.createdByUid == request.auth.uid;
     }
 
+    // Shared Friend Streaks (non-sensitive streak counts visible across whitelisted friends)
+    match /friendStreaks/{friendKey} {
+      allow read, create, update: if isWhitelisted();
+    }
+
+    // Friend Accountability Nudges across whitelisted friends
+    match /streakNudges/{nudgeId} {
+      allow read, create, update: if isWhitelisted();
+    }
+
     // Strict Per-User Isolation inside the single Firebase project (one private tree per Gmail UID)
     match /users/{uid} {
       allow read, write: if isWhitelisted() && request.auth.uid == uid;

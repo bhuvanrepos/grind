@@ -16,6 +16,7 @@ import {
   PlusCircle,
   RotateCcw,
   ShieldCheck,
+  Snowflake,
   Sparkles,
   Trash2,
   X,
@@ -36,6 +37,7 @@ import { NeonAuroraTimerClock } from '../components/ui/NeonAuroraTimerClock';
 import { FloatingCalendarPopover } from '../components/ui/FloatingCalendarPopover';
 import { ObsidianDropdown } from '../components/ui/ObsidianDropdown';
 import { DurationTimerPicker } from '../components/ui/DurationTimerPicker';
+import { StreakModal } from '../components/ui/StreakModal';
 import { TiltCard } from '../components/ui/TiltCard';
 import { MagneticButton } from '../components/ui/MagneticButton';
 import { ModalDrawer } from '../components/ui/ModalDrawer';
@@ -109,10 +111,12 @@ export function CommandCenterPage() {
     pauseActiveTask,
     completeTask,
     triggerEmergencyStop,
+    streakSummary,
   } = useApp();
   const { pushToast } = useToast();
 
   const [dismissedPrevGeminiDock, setDismissedPrevGeminiDock] = useState(false);
+  const [streakOpen, setStreakOpen] = useState(false);
 
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>(
     templates[0]?.id || ''
@@ -395,6 +399,38 @@ export function CommandCenterPage() {
 
         {/* Right Action Pills — Clean Responsive Layout Across Mobile & Desktop */}
         <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 sm:gap-2.5 w-full xl:w-auto">
+          {/* Animated Duolingo-Inspired Fire Streak Button */}
+          <motion.button
+            type="button"
+            onClick={() => setStreakOpen(true)}
+            whileHover={{ scale: 1.04 }}
+            whileTap={{ scale: 0.96 }}
+            className={`col-span-2 sm:col-span-1 justify-center inline-flex items-center gap-2 px-4 py-2.5 rounded-full border transition-all text-xs sm:text-sm font-bold shadow-lg ${
+              streakSummary.activeToday
+                ? 'bg-gradient-to-r from-orange-500/25 via-amber-500/20 to-pink-500/20 border-orange-400/65 text-amber-100 shadow-[0_0_24px_rgba(249,115,22,0.28)]'
+                : 'obsidian-glass-elevated border-white/15 hover:border-orange-400/50 text-slate-200'
+            }`}
+          >
+            <motion.span
+              animate={{ scale: [1, 1.18, 1], rotate: [-4, 4, -4] }}
+              transition={{ duration: 1.8, repeat: Infinity, ease: 'easeInOut' }}
+              className="inline-flex"
+            >
+              <Flame
+                className={`w-4 h-4 ${
+                  streakSummary.currentStreak > 0
+                    ? 'text-orange-400 fill-orange-400 drop-shadow-[0_0_8px_rgba(251,146,60,0.9)]'
+                    : 'text-slate-400'
+                }`}
+              />
+            </motion.span>
+            <span className="tabular-nums">{streakSummary.currentStreak}d Streak</span>
+            <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-accent-cyan/15 border border-accent-cyan/35 text-[10px] font-mono text-accent-cyan">
+              <Snowflake className="w-2.5 h-2.5" />
+              {streakSummary.freezesRemainingThisMonth}/3
+            </span>
+          </motion.button>
+
           <div className="col-span-2 sm:col-span-1">
             <FloatingCalendarPopover />
           </div>
@@ -1445,6 +1481,9 @@ export function CommandCenterPage() {
           </div>
         )}
       </ModalDrawer>
+
+      {/* Duolingo-Inspired Personal & Friends Streak Studio Modal */}
+      <StreakModal open={streakOpen} onClose={() => setStreakOpen(false)} />
     </div>
   );
 }

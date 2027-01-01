@@ -23,6 +23,7 @@ import {
 import {
   checkEmailWhitelist,
   fetchServerAnchoredNowMs,
+  markStreakNudgeRead,
   removeAssetDoc,
   removeMotivationMedia,
   removeSessionDoc,
@@ -31,11 +32,14 @@ import {
   removeUniversalVaultLink,
   removeVaultLink,
   saveUserSettings,
+  sendStreakNudge,
   subscribeAssets,
   subscribeCycles,
+  subscribeFriendStreaks,
   subscribeMotivationMedia,
   subscribeReports,
   subscribeSessions,
+  subscribeStreakNudges,
   subscribeTemplates,
   subscribeUniversalDates,
   subscribeUniversalVault,
@@ -44,6 +48,7 @@ import {
   updateCycleFields,
   upsertAsset,
   upsertCycle,
+  upsertFriendStreak,
   upsertMotivationMedia,
   upsertReport,
   upsertSession,
@@ -62,18 +67,26 @@ import type {
   Cycle,
   CycleReport,
   CycleTask,
+  FriendStreakProfile,
   ImportantDateEntry,
   MotivationMediaItem,
   PageId,
   SessionLog,
+  StreakNudge,
   StudyAsset,
   TaskCategory,
   TaskReportEntry,
   TaskTemplate,
   UniversalVaultLink,
   UserSettings,
+  VaultAttachment,
   VaultLink,
 } from '../types/models';
+import {
+  computePersonalStreakMetrics,
+  getFriendDisplayNameByEmail,
+  type PersonalStreakSummary,
+} from '../utils/streak';
 import {
   buildCycleLabel,
   formatCompactTimerSpan,
@@ -187,10 +200,21 @@ interface AppContextValue {
     overallWins: string;
     overallBlockers: string;
     nextCycleFocus: string;
+    taskDraftsMap?: Record<string, { summary: string; blockers: string }>;
   }) => Promise<void>;
+  attachMediaToReport: (
+    cycleId: string,
+    newAttachments: VaultAttachment[]
+  ) => Promise<void>;
+  removeMediaFromReport: (cycleId: string, attachmentId: string) => Promise<void>;
   exportReportToGemini: (cycleId: string, silent?: boolean) => Promise<void>;
   pendingExportBannerReport: CycleReport | null;
   dismissExportBanner: () => void;
+
+  // Duolingo-style Streaks, Monthly Freezes & Friend Nudges
+  streakSummary: PersonalStreakSummary;
+  friendStreaks: FriendStreakProfile[];
+  nudgeFriend: (toEmail: string, toName: string, streakDays: number) => Promise<void>;
 
   // Assets, Vault, Templates, Motivation, Settings
   createStudyAsset: (asset: Omit<StudyAsset, 'id' | 'uid' | 'createdAtMs'>) => Promise<void>;
@@ -343,6 +367,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [vaultLinks, setVaultLinks] = useState<VaultLink[]>([]);
   const [universalVaultLinks, setUniversalVaultLinks] = useState<UniversalVaultLink[]>([]);
   const [universalDates, setUniversalDates] = useState<ImportantDateEntry[]>([]);
+  const [friendStreaks, setFriendStreaks] = useState<FriendStreakProfile[]>([]);
+  const [streakNudges, setStreakNudges] = useState<StreakNudge[]>([]);
   const [motivationMedia, setMotivationMedia] = useState<MotivationMediaItem[]>([]);
   const [settings, setSettings] = useState<UserSettings>({
     uid: '',
@@ -358,6 +384,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const notified10MinRef = useRef<Set<string>>(new Set());
   const notified23HrRef = useRef<Set<string>>(new Set());
   const reconciledOrphanRef = useRef<Set<string>>(new Set());
+  const seenNudgeIdsRef = useRef<Set<string>>(new Set());
 
   const currentUser = useMemo(() => {
     if (sandboxMode) {
@@ -545,6 +572,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       subscribeVaultLinks(uid, setVaultLinks),
       subscribeUniversalVault(setUniversalVaultLinks),
       subscribeUniversalDates(setUniversalDates),
+      subscribeFriendStreaks(setFriendStreaks),
+      subscribeStreakNudges(setStreakNudges),
       subscribeMotivationMedia(uid, setMotivationMedia),
     ];
 
@@ -580,13 +609,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const persistCycle = useCallback(
     async (cycle: Cycle) => {
-      if (sandboxMode) {
-        setCycles((prev) => {
-          const idx = prev.findIndex((c) => c.id === cycle.id);
-          const next =
-            idx === -1
-              ? [cycle, ...prev]
-              : prev.map((c, i) => (i === idx ? cycle : c));
+      setCycles((prev) => {
+        const idx = prev.findIndex((c) => c.id === cycle.id);
+        const next =
+          idx === -1
+            ? [cycle, ...prev]
+            : prev.map((c, i) => (i === idx ? cycle : c));
+        if (sandboxMode) {
           try {
             const raw = localStorage.getItem(SANDBOX_STORAGE_KEY);
             const parsed = raw ? JSON.parse(raw) : {};
@@ -597,11 +626,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           } catch {
             // ignore storage quota errors
           }
-          return next;
-        });
-        return;
-      }
-      if (currentUser) {
+        }
+        return next;
+      });
+      if (!sandboxMode && currentUser) {
         await upsertCycle(currentUser.uid, cycle);
       }
     },
@@ -640,17 +668,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const persistReport = useCallback(
     async (report: CycleReport) => {
-      if (sandboxMode) {
-        setReports((prev) => {
-          const idx = prev.findIndex((r) => r.id === report.id);
-          if (idx === -1) return [report, ...prev];
-          const next = [...prev];
-          next[idx] = report;
-          return next;
-        });
-        return;
-      }
-      if (currentUser) {
+      // Optimistically update local state immediately so Compiled Markdown Preview stays live & switching pages preserves edits
+      setReports((prev) => {
+        const idx = prev.findIndex((r) => r.id === report.id);
+        if (idx === -1) return [report, ...prev];
+        const next = [...prev];
+        next[idx] = report;
+        return next;
+      });
+      if (!sandboxMode && currentUser) {
         await upsertReport(currentUser.uid, report);
       }
     },
@@ -681,6 +707,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           overrideReport?.overallBlockers ?? existing?.overallBlockers ?? '',
         nextCycleFocus:
           overrideReport?.nextCycleFocus ?? existing?.nextCycleFocus ?? '',
+        reportAttachments:
+          overrideReport?.reportAttachments ?? existing?.reportAttachments ?? [],
         markdownContent: '',
         locked: overrideReport?.locked ?? existing?.locked ?? false,
         lockedAtMs: overrideReport?.lockedAtMs ?? existing?.lockedAtMs ?? null,
@@ -1930,17 +1958,199 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       overallWins: string;
       overallBlockers: string;
       nextCycleFocus: string;
+      taskDraftsMap?: Record<string, { summary: string; blockers: string }>;
     }) => {
       const cycle = cycles.find((c) => c.id === params.cycleId);
       if (!cycle) return;
-      await syncReportForCycle(cycle, sessions, {
+
+      const existingReport = reports.find((r) => r.cycleId === cycle.id);
+      const existingEntryMap = new Map(
+        (existingReport?.taskEntries || []).map((e) => [e.taskId, e])
+      );
+
+      let updatedCycle = cycle;
+      let nextEntries = existingReport?.taskEntries || [];
+
+      if (params.taskDraftsMap) {
+        const draftMap = params.taskDraftsMap;
+        const updatedTasks = cycle.tasks.map((t) => {
+          const d = draftMap[t.id];
+          if (!d) return t;
+          return {
+            ...t,
+            reportLogged: Boolean(d.summary.trim() || t.reportLogged),
+            reportNote: d.summary,
+            reportBlocker: d.blockers,
+          };
+        });
+        updatedCycle = {
+          ...cycle,
+          tasks: updatedTasks,
+          updatedAtMs: Date.now(),
+        };
+        await persistCycle(updatedCycle);
+
+        const rebuiltEntries: TaskReportEntry[] = [];
+        for (const t of updatedTasks) {
+          const d = draftMap[t.id];
+          const prev = existingEntryMap.get(t.id);
+          if (d && (d.summary.trim() || d.blockers.trim())) {
+            rebuiltEntries.push({
+              taskId: t.id,
+              taskName: t.name,
+              category: t.category,
+              plannedMinutes: t.plannedMinutes,
+              actualSeconds: t.actualSeconds,
+              summary: d.summary.trim(),
+              blockers: d.blockers.trim(),
+              loggedAtMs: Date.now(),
+              deferredTo23rdHour: false,
+            });
+          } else if (prev) {
+            rebuiltEntries.push(prev);
+          }
+        }
+        nextEntries = rebuiltEntries;
+      }
+
+      await syncReportForCycle(updatedCycle, sessions, {
+        taskEntries: nextEntries,
         overallWins: params.overallWins,
         overallBlockers: params.overallBlockers,
         nextCycleFocus: params.nextCycleFocus,
       });
-      pushToast({ type: 'success', title: 'Cycle report notes saved' });
+      pushToast({
+        type: 'success',
+        title: 'All Tasks & Cycle Report Saved',
+        description: 'Compiled Markdown Preview updated cleanly.',
+      });
     },
-    [cycles, sessions, syncReportForCycle, pushToast]
+    [cycles, reports, sessions, persistCycle, syncReportForCycle, pushToast]
+  );
+
+  const attachMediaToReport = useCallback(
+    async (cycleId: string, newAttachments: VaultAttachment[]) => {
+      if (newAttachments.length === 0) return;
+      const cycle = cycles.find((c) => c.id === cycleId);
+      if (!cycle) return;
+      const existing = reports.find((r) => r.cycleId === cycleId);
+      const nextAtts = [...(existing?.reportAttachments || []), ...newAttachments];
+      await syncReportForCycle(cycle, sessions, {
+        reportAttachments: nextAtts,
+      });
+      pushToast({
+        type: 'success',
+        title: `Attached ${newAttachments.length} Reference File(s) to Report`,
+        description: 'Ready to view, copy image, or attach alongside your .md in Gemini.',
+      });
+    },
+    [cycles, reports, sessions, syncReportForCycle, pushToast]
+  );
+
+  const removeMediaFromReport = useCallback(
+    async (cycleId: string, attachmentId: string) => {
+      const cycle = cycles.find((c) => c.id === cycleId);
+      if (!cycle) return;
+      const existing = reports.find((r) => r.cycleId === cycleId);
+      if (!existing) return;
+      const target = (existing.reportAttachments || []).find(
+        (a) => a.id === attachmentId
+      );
+      if (target?.storagePath) {
+        await deleteUserStorageFile(target.storagePath);
+      }
+      const nextAtts = (existing.reportAttachments || []).filter(
+        (a) => a.id !== attachmentId
+      );
+      await syncReportForCycle(cycle, sessions, {
+        reportAttachments: nextAtts,
+      });
+      pushToast({ type: 'info', title: 'Reference file removed from report' });
+    },
+    [cycles, reports, sessions, syncReportForCycle, pushToast]
+  );
+
+  const streakSummary = useMemo(
+    () => computePersonalStreakMetrics(cycles, sessions),
+    [cycles, sessions]
+  );
+
+  // Publish live streak status to shared friendStreaks board whenever streak metrics change
+  useEffect(() => {
+    if (!effectiveAllowed || !currentUser?.email) return;
+    const myProfile: FriendStreakProfile = {
+      uid: currentUser.uid,
+      email: currentUser.email.trim().toLowerCase(),
+      displayName: getFriendDisplayNameByEmail(
+        currentUser.email,
+        currentUser.displayName
+      ),
+      currentStreak: streakSummary.currentStreak,
+      longestStreak: streakSummary.longestStreak,
+      lastActiveDateKey: streakSummary.lastActiveDateKey,
+      activeToday: streakSummary.activeToday,
+      freezesUsedThisMonth: streakSummary.freezesUsedThisMonth,
+      updatedAtMs: Date.now(),
+    };
+    if (sandboxMode) {
+      setFriendStreaks([myProfile]);
+      return;
+    }
+    void upsertFriendStreak(myProfile);
+  }, [effectiveAllowed, currentUser, streakSummary, sandboxMode]);
+
+  // Listen for incoming friend nudges & pop animated toast + sound
+  useEffect(() => {
+    if (!effectiveAllowed || !currentUser?.email || streakNudges.length === 0) return;
+    const myEmail = currentUser.email.trim().toLowerCase();
+    for (const n of streakNudges) {
+      if (
+        n.toEmail.trim().toLowerCase() === myEmail &&
+        !n.readByRecipient &&
+        !seenNudgeIdsRef.current.has(n.id)
+      ) {
+        seenNudgeIdsRef.current.add(n.id);
+        playAlertTone('task-10m');
+        pushToast({
+          type: 'warning',
+          title: `🔥 ${n.fromName} nudged you on G.R.I.N.D!`,
+          description: n.message,
+        });
+        if (!sandboxMode) {
+          void markStreakNudgeRead(n.id);
+        }
+      }
+    }
+  }, [effectiveAllowed, currentUser, streakNudges, sandboxMode, pushToast]);
+
+  const nudgeFriend = useCallback(
+    async (toEmail: string, toName: string, streakDays: number) => {
+      if (!currentUser) return;
+      const fromName = getFriendDisplayNameByEmail(
+        currentUser.email,
+        currentUser.displayName
+      );
+      const nudge: StreakNudge = {
+        id: createId('nudge'),
+        fromUid: currentUser.uid,
+        fromName,
+        toEmail: toEmail.trim().toLowerCase(),
+        message: `Hey ${toName}! ${fromName} noticed you were away — jump back on G.R.I.N.D today and keep your ${streakDays}d streak burning! 🔥`,
+        createdAtMs: Date.now(),
+        readByRecipient: false,
+      };
+      if (sandboxMode) {
+        setStreakNudges((prev) => [nudge, ...prev]);
+      } else {
+        await sendStreakNudge(nudge);
+      }
+      pushToast({
+        type: 'success',
+        title: `Nudge sent to ${toName}!`,
+        description: `${toName} will get a streak reminder next time they check G.R.I.N.D.`,
+      });
+    },
+    [currentUser, sandboxMode, pushToast]
   );
 
   const createStudyAsset = useCallback(
@@ -2385,9 +2595,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     submitTaskReportEntry,
     addManualSessionEntry,
     saveCycleReportNotes,
+    attachMediaToReport,
+    removeMediaFromReport,
     exportReportToGemini,
     pendingExportBannerReport,
     dismissExportBanner: () => setPendingExportBannerReport(null),
+    streakSummary,
+    friendStreaks,
+    nudgeFriend,
     createStudyAsset,
     deleteStudyAsset,
     saveTemplate,

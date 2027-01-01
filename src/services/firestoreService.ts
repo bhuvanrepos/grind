@@ -16,9 +16,11 @@ import { db, DEFAULT_ADMIN_WORKSPACE_ID, getEnvWhitelist } from '../lib/firebase
 import type {
   Cycle,
   CycleReport,
+  FriendStreakProfile,
   ImportantDateEntry,
   MotivationMediaItem,
   SessionLog,
+  StreakNudge,
   StudyAsset,
   TaskTemplate,
   UniversalVaultLink,
@@ -459,4 +461,72 @@ export async function upsertUniversalDate(entry: ImportantDateEntry): Promise<vo
 export async function removeUniversalDate(dateEntryId: string): Promise<void> {
   if (!db) return;
   await deleteDoc(doc(db, 'universalDates', dateEntryId));
+}
+
+// =========================================================================
+// Shared Friend Streaks & Accountability Nudges (across whitelisted users)
+// =========================================================================
+
+export function subscribeFriendStreaks(
+  onData: (profiles: FriendStreakProfile[]) => void
+): Unsubscribe {
+  if (!db) return () => {};
+  const q = query(collection(db, 'friendStreaks'));
+  return onSnapshot(
+    q,
+    (snap) => {
+      onData(snap.docs.map((d) => d.data() as FriendStreakProfile));
+    },
+    () => {
+      // Gracefully ignore until friendStreaks rules are published in Firebase Console
+    }
+  );
+}
+
+export async function upsertFriendStreak(
+  profile: FriendStreakProfile
+): Promise<void> {
+  if (!db || !profile.email) return;
+  const key = profile.email.trim().toLowerCase().replace(/[^a-z0-9]/g, '_');
+  try {
+    await setDoc(
+      doc(db, 'friendStreaks', key),
+      stripUndefinedDeep(profile),
+      { merge: true }
+    );
+  } catch {
+    // Ignore silently if rules not yet published
+  }
+}
+
+export function subscribeStreakNudges(
+  onData: (nudges: StreakNudge[]) => void
+): Unsubscribe {
+  if (!db) return () => {};
+  const q = query(collection(db, 'streakNudges'), orderBy('createdAtMs', 'desc'));
+  return onSnapshot(
+    q,
+    (snap) => {
+      onData(snap.docs.map((d) => d.data() as StreakNudge));
+    },
+    () => {
+      // Gracefully ignore until streakNudges rules are published
+    }
+  );
+}
+
+export async function sendStreakNudge(nudge: StreakNudge): Promise<void> {
+  if (!db) return;
+  await setDoc(doc(db, 'streakNudges', nudge.id), stripUndefinedDeep(nudge));
+}
+
+export async function markStreakNudgeRead(nudgeId: string): Promise<void> {
+  if (!db) return;
+  try {
+    await updateDoc(doc(db, 'streakNudges', nudgeId), {
+      readByRecipient: true,
+    });
+  } catch {
+    // ignore
+  }
 }

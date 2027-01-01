@@ -89,11 +89,34 @@ export interface CycleReport {
   overallBlockers: string;
   nextCycleFocus: string;
   markdownContent: string;
+  reportAttachments?: VaultAttachment[];
   locked: boolean;
   lockedAtMs?: number | null;
   exportedToGemini: boolean;
   exportedAtMs?: number | null;
   updatedAtMs: number;
+}
+
+export interface FriendStreakProfile {
+  uid: string;
+  email: string;
+  displayName: string;
+  currentStreak: number;
+  longestStreak: number;
+  lastActiveDateKey: string | null;
+  activeToday: boolean;
+  freezesUsedThisMonth: number;
+  updatedAtMs: number;
+}
+
+export interface StreakNudge {
+  id: string;
+  fromUid: string;
+  fromName: string;
+  toEmail: string;
+  message: string;
+  createdAtMs: number;
+  readByRecipient?: boolean;
 }
 
 export interface StudyAsset {

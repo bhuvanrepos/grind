@@ -123,6 +123,20 @@ export function compileCycleMarkdownReport(params: {
   lines.push(`- **Next Cycle Priority Focus:** ${report?.nextCycleFocus?.trim() || '—'}`);
   lines.push('');
 
+  const reportAttachments = report?.reportAttachments || [];
+  if (reportAttachments.length > 0) {
+    lines.push(`## Reference Photos & PDFs Attached (${reportAttachments.length})`);
+    lines.push('');
+    reportAttachments.forEach((att, idx) => {
+      lines.push(
+        `- **#${idx + 1}. ${att.fileName}** (${
+          att.fileType === 'image' ? 'Image / Screenshot' : 'PDF Document'
+        }) — _Attached in G.R.I.N.D Reports Vault (copy/paste image or attach PDF alongside this .md in Gemini Chat)_`
+      );
+    });
+    lines.push('');
+  }
+
   if (assets.length > 0) {
     lines.push(`## Evidence & Study Assets (${assets.length})`);
     lines.push('');

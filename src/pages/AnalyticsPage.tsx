@@ -19,7 +19,9 @@ import {
 import {
   AlertTriangle,
   Calendar,
+  Check,
   ChevronDown,
+  ClipboardPaste,
   Clock,
   Copy,
   Download,
@@ -49,7 +51,8 @@ import { MagneticButton } from '../components/ui/MagneticButton';
 import { ModalDrawer } from '../components/ui/ModalDrawer';
 import { ObsidianDropdown } from '../components/ui/ObsidianDropdown';
 import { ResolvedImg } from '../components/ui/ResolvedImg';
-import type { StudyAsset } from '../types/models';
+import type { StudyAsset, VaultAttachment } from '../types/models';
+import { createId } from '../utils/uid';
 import {
   formatDateTimeReadable,
   formatMinutesReadable,
@@ -214,6 +217,150 @@ function renderActivePieSlice(props: any) {
   );
 }
 
+async function copyReportImageToClipboard(resolvedUrl: string): Promise<boolean> {
+  if (
+    typeof ClipboardItem === 'undefined' ||
+    !navigator.clipboard ||
+    typeof navigator.clipboard.write !== 'function'
+  ) {
+    return false;
+  }
+  try {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    await new Promise<void>((resolve, reject) => {
+      img.onload = () => resolve();
+      img.onerror = () => reject(new Error('decode failed'));
+      img.src = resolvedUrl;
+    });
+    const canvas = document.createElement('canvas');
+    canvas.width = img.naturalWidth || img.width || 1;
+    canvas.height = img.naturalHeight || img.height || 1;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return false;
+    ctx.drawImage(img, 0, 0);
+    const pngBlob = await new Promise<Blob | null>((res) =>
+      canvas.toBlob((b) => res(b), 'image/png')
+    );
+    if (!pngBlob) return false;
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob })]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function downloadReportAttachment(resolvedUrl: string, fileName: string) {
+  try {
+    const res = await fetch(resolvedUrl);
+    const blob = await res.blob();
+    const objUrl = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = objUrl;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(objUrl), 1500);
+  } catch {
+    openPdfInNewTab(resolvedUrl);
+  }
+}
+
+function ReportAttachmentCard({
+  att,
+  onDelete,
+}: {
+  att: VaultAttachment;
+  onDelete: () => void;
+}) {
+  const resolved = useResolvedMediaUrl(att.url);
+  const { pushToast } = useToast();
+  const [copiedImg, setCopiedImg] = useState(false);
+  const targetUrl = resolved || att.url;
+
+  return (
+    <div className="rounded-xl bg-black/45 border border-white/10 p-2.5 space-y-2">
+      {att.fileType === 'image' && resolved && (
+        <button
+          type="button"
+          onClick={() => openExternalInBrowser(resolved)}
+          className="block w-full rounded-lg overflow-hidden border border-white/10 bg-black/60"
+        >
+          <img
+            src={resolved}
+            alt={att.fileName}
+            className="w-full max-h-36 object-cover hover:scale-[1.02] transition-transform"
+          />
+        </button>
+      )}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 min-w-0">
+          {att.fileType === 'image' ? (
+            <ImageIcon className="w-3.5 h-3.5 text-accent-cyan shrink-0" />
+          ) : (
+            <FileText className="w-3.5 h-3.5 text-accent-amber shrink-0" />
+          )}
+          <span className="text-[11px] font-medium text-slate-200 truncate max-w-[170px]">
+            {att.fileName}
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1">
+          {att.fileType === 'pdf' ? (
+            <button
+              type="button"
+              onClick={() => openPdfInNewTab(targetUrl)}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/40 text-[10px] font-semibold text-amber-100"
+            >
+              <ExternalLink className="w-3 h-3" />
+              Open PDF
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={async () => {
+                const ok = await copyReportImageToClipboard(targetUrl);
+                if (ok) {
+                  setCopiedImg(true);
+                  window.setTimeout(() => setCopiedImg(false), 1800);
+                }
+                pushToast({
+                  type: ok ? 'success' : 'warning',
+                  title: ok ? 'Photo Copied for Gemini!' : 'Use Download Below',
+                  description: ok
+                    ? 'Press Ctrl+V in Gemini Chat right next to your pasted .md text.'
+                    : 'Direct image clipboard copy is blocked on this browser — click Download.',
+                });
+              }}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-accent-cyan/15 hover:bg-accent-cyan/25 border border-accent-cyan/40 text-[10px] font-semibold text-accent-cyan"
+            >
+              {copiedImg ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+              {copiedImg ? 'Copied!' : 'Copy Photo'}
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => void downloadReportAttachment(targetUrl, att.fileName)}
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-accent-emerald/15 hover:bg-accent-emerald/25 border border-accent-emerald/40 text-[10px] font-semibold text-accent-emerald"
+          >
+            <Download className="w-3 h-3" />
+          </button>
+          <button
+            type="button"
+            onClick={onDelete}
+            aria-label="Remove attachment"
+            className="p-1 rounded-lg text-slate-400 hover:text-accent-crimson hover:bg-white/10"
+          >
+            <Trash2 className="w-3 h-3" />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function AnalyticsPage() {
   const {
     user,
@@ -226,6 +373,8 @@ export function AnalyticsPage() {
     addManualSessionEntry,
     submitTaskReportEntry,
     saveCycleReportNotes,
+    attachMediaToReport,
+    removeMediaFromReport,
     exportReportToGemini,
     createStudyAsset,
     deleteStudyAsset,
@@ -270,7 +419,11 @@ export function AnalyticsPage() {
     Record<string, { summary: string; blockers: string }>
   >({});
   const [savingTaskId, setSavingTaskId] = useState<string | null>(null);
+  const [savingAllDrafts, setSavingAllDrafts] = useState(false);
+  const [reportMediaUploading, setReportMediaUploading] = useState(false);
   const [reportSearch, setReportSearch] = useState('');
+  const dirtyReportDraftRef = React.useRef(false);
+  const lastSyncedCycleRef = React.useRef<string>('');
 
   const [uploadOpen, setUploadOpen] = useState(false);
   const [assetTaskId, setAssetTaskId] = useState('');
@@ -327,6 +480,13 @@ export function AnalyticsPage() {
   }, [reports, selectedCycle]);
 
   useEffect(() => {
+    const cycleChanged = lastSyncedCycleRef.current !== (selectedCycle?.id || '');
+    if (!cycleChanged && dirtyReportDraftRef.current) {
+      return;
+    }
+    lastSyncedCycleRef.current = selectedCycle?.id || '';
+    dirtyReportDraftRef.current = false;
+
     setWins(selectedReport?.overallWins || '');
     setBlockers(selectedReport?.overallBlockers || '');
     setNextFocus(selectedReport?.nextCycleFocus || '');
@@ -347,7 +507,7 @@ export function AnalyticsPage() {
       };
     });
     setTaskDrafts(nextDrafts);
-  }, [selectedReport?.id, selectedCycle?.id]);
+  }, [selectedReport?.id, selectedReport?.updatedAtMs, selectedCycle?.id]);
 
   const handleSaveSingleTaskReport = async (taskId: string) => {
     if (!selectedCycle) return;
@@ -361,6 +521,7 @@ export function AnalyticsPage() {
         blockers: draft.blockers.trim(),
         deferredTo23rdHour: false,
       });
+      dirtyReportDraftRef.current = false;
     } finally {
       setSavingTaskId(null);
     }
@@ -368,24 +529,66 @@ export function AnalyticsPage() {
 
   const handleSaveAllTaskAndCycleNotes = async () => {
     if (!selectedCycle) return;
-    for (const t of selectedCycle.tasks) {
-      const draft = taskDrafts[t.id];
-      if (draft && (draft.summary.trim() || draft.blockers.trim())) {
-        await submitTaskReportEntry({
-          cycleId: selectedCycle.id,
-          taskId: t.id,
-          summary: draft.summary.trim(),
-          blockers: draft.blockers.trim(),
-          deferredTo23rdHour: false,
+    setSavingAllDrafts(true);
+    try {
+      await saveCycleReportNotes({
+        cycleId: selectedCycle.id,
+        overallWins: wins,
+        overallBlockers: blockers,
+        nextCycleFocus: nextFocus,
+        taskDraftsMap: taskDrafts,
+      });
+      dirtyReportDraftRef.current = false;
+    } finally {
+      setSavingAllDrafts(false);
+    }
+  };
+
+  const handleUploadOrPasteReportFiles = async (fileList: FileList | File[]) => {
+    if (!user || !selectedCycle) return;
+    const files = Array.from(fileList).filter(
+      (f) => f.type.startsWith('image/') || f.type === 'application/pdf' || /\.pdf$/i.test(f.name)
+    );
+    if (files.length === 0) return;
+
+    setReportMediaUploading(true);
+    try {
+      const uploadedList: VaultAttachment[] = [];
+      for (const file of files) {
+        const isImg =
+          file.type.startsWith('image/') ||
+          /\.(png|jpe?g|webp|gif|bmp)$/i.test(file.name);
+        const safeName =
+          file.name && file.name !== 'image.png'
+            ? file.name
+            : `pasted_${Date.now()}.${isImg ? 'png' : 'pdf'}`;
+        const renamedFile =
+          safeName === file.name ? file : new File([file], safeName, { type: file.type });
+
+        const uploaded = await uploadUserFile({
+          uid: user.uid,
+          folder: 'reports',
+          file: renamedFile,
+          fileNamePrefix: isImg ? 'rep_img' : 'rep_pdf',
+        });
+        uploadedList.push({
+          id: createId('repatt'),
+          url: uploaded.url,
+          storagePath: uploaded.storagePath,
+          fileName: renamedFile.name,
+          fileType: isImg ? 'image' : 'pdf',
         });
       }
+      await attachMediaToReport(selectedCycle.id, uploadedList);
+    } catch (err) {
+      pushToast({
+        type: 'error',
+        title: 'Report Attachment Failed',
+        description: err instanceof Error ? err.message : 'Unable to attach file.',
+      });
+    } finally {
+      setReportMediaUploading(false);
     }
-    await saveCycleReportNotes({
-      cycleId: selectedCycle.id,
-      overallWins: wins,
-      overallBlockers: blockers,
-      nextCycleFocus: nextFocus,
-    });
   };
 
   const graphStats = useMemo(() => {
@@ -1575,7 +1778,8 @@ export function AnalyticsPage() {
                                     rows={2}
                                     disabled={Boolean(selectedReport?.locked)}
                                     value={draft.summary}
-                                    onChange={(e) =>
+                                    onChange={(e) => {
+                                      dirtyReportDraftRef.current = true;
                                       setTaskDrafts((prev) => ({
                                         ...prev,
                                         [task.id]: {
@@ -1585,8 +1789,8 @@ export function AnalyticsPage() {
                                           }),
                                           summary: e.target.value,
                                         },
-                                      }))
-                                    }
+                                      }));
+                                    }}
                                     placeholder={`Accomplishments / notes for P${task.priority} (${task.name})...`}
                                     className="w-full rounded-xl bg-black/45 border border-white/10 px-3 py-2 text-xs text-white disabled:opacity-60 focus:outline-none focus:border-accent-cyan/50"
                                   />
@@ -1594,7 +1798,8 @@ export function AnalyticsPage() {
                                     type="text"
                                     disabled={Boolean(selectedReport?.locked)}
                                     value={draft.blockers}
-                                    onChange={(e) =>
+                                    onChange={(e) => {
+                                      dirtyReportDraftRef.current = true;
                                       setTaskDrafts((prev) => ({
                                         ...prev,
                                         [task.id]: {
@@ -1604,8 +1809,8 @@ export function AnalyticsPage() {
                                           }),
                                           blockers: e.target.value,
                                         },
-                                      }))
-                                    }
+                                      }));
+                                    }}
                                     placeholder={`Blockers or doubts in ${task.name} (optional)...`}
                                     className="w-full rounded-xl bg-black/45 border border-white/10 px-3 py-2 text-xs text-white disabled:opacity-60 focus:outline-none focus:border-accent-amber/50"
                                   />
@@ -1627,7 +1832,10 @@ export function AnalyticsPage() {
                         rows={2}
                         disabled={Boolean(selectedReport?.locked)}
                         value={wins}
-                        onChange={(e) => setWins(e.target.value)}
+                        onChange={(e) => {
+                          dirtyReportDraftRef.current = true;
+                          setWins(e.target.value);
+                        }}
                         placeholder="What concepts clicked or PRs shipped in this 24h cycle?"
                         className="w-full rounded-xl bg-black/40 border border-white/10 px-3.5 py-2 text-sm text-white disabled:opacity-60 focus:outline-none focus:border-accent-cyan/50"
                       />
@@ -1640,7 +1848,10 @@ export function AnalyticsPage() {
                         rows={2}
                         disabled={Boolean(selectedReport?.locked)}
                         value={blockers}
-                        onChange={(e) => setBlockers(e.target.value)}
+                        onChange={(e) => {
+                          dirtyReportDraftRef.current = true;
+                          setBlockers(e.target.value);
+                        }}
                         placeholder="Where did you get stuck or lose focus?"
                         className="w-full rounded-xl bg-black/40 border border-white/10 px-3.5 py-2 text-sm text-white disabled:opacity-60 focus:outline-none focus:border-accent-cyan/50"
                       />
@@ -1653,20 +1864,80 @@ export function AnalyticsPage() {
                         type="text"
                         disabled={Boolean(selectedReport?.locked)}
                         value={nextFocus}
-                        onChange={(e) => setNextFocus(e.target.value)}
+                        onChange={(e) => {
+                          dirtyReportDraftRef.current = true;
+                          setNextFocus(e.target.value);
+                        }}
                         placeholder="Top priority for the next 24-hour cycle"
                         className="w-full rounded-xl bg-black/40 border border-white/10 px-3.5 py-2 text-sm text-white disabled:opacity-60 focus:outline-none focus:border-accent-cyan/50"
                       />
                     </div>
                   </div>
 
+                  {/* Paste / Upload Reference Photos & PDFs for Gemini (Live & Locked Archive Reports) */}
+                  <div
+                    onPaste={(e) => {
+                      const items = e.clipboardData?.files;
+                      if (items && items.length > 0) {
+                        e.preventDefault();
+                        void handleUploadOrPasteReportFiles(items);
+                      }
+                    }}
+                    tabIndex={0}
+                    className="rounded-2xl bg-white/[0.03] border border-dashed border-accent-cyan/35 p-4 space-y-3 focus:outline-none focus:border-accent-cyan"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="text-xs font-bold text-white flex items-center gap-1.5">
+                          <ClipboardPaste className="w-4 h-4 text-accent-cyan" />
+                          Reference Photos &amp; PDFs for Gemini
+                        </div>
+                        <p className="text-[11px] text-slate-400 mt-0.5">
+                          Click here &amp; press <strong className="text-slate-200">Ctrl+V</strong> to paste from WhatsApp/Snipping Tool, or upload from Phone Gallery / PDFs — works on both live and past locked reports.
+                        </p>
+                      </div>
+
+                      <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-accent-cyan/15 hover:bg-accent-cyan/25 border border-accent-cyan/40 text-xs font-semibold text-accent-cyan cursor-pointer shrink-0">
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>{reportMediaUploading ? 'Attaching...' : '+ Add Photo / PDF'}</span>
+                        <input
+                          type="file"
+                          multiple
+                          accept="image/*,application/pdf"
+                          className="sr-only"
+                          onChange={(e) => {
+                            if (e.target.files && e.target.files.length > 0) {
+                              void handleUploadOrPasteReportFiles(e.target.files);
+                            }
+                            e.target.value = '';
+                          }}
+                        />
+                      </label>
+                    </div>
+
+                    {(selectedReport?.reportAttachments || []).length > 0 && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        {(selectedReport?.reportAttachments || []).map((att) => (
+                          <ReportAttachmentCard
+                            key={att.id}
+                            att={att}
+                            onDelete={() =>
+                              void removeMediaFromReport(selectedCycle.id, att.id)
+                            }
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
                   <div className="flex flex-wrap items-center gap-2.5 pt-1">
                     {!selectedReport?.locked && (
                       <MagneticButton
                         variant="primary"
+                        disabled={savingAllDrafts}
                         onClick={() => void handleSaveAllTaskAndCycleNotes()}
                       >
-                        Save All Tasks &amp; Draft Notes
+                        {savingAllDrafts ? 'Saving...' : 'Save All Tasks & Draft Notes'}
                       </MagneticButton>
                     )}
 
@@ -1714,11 +1985,16 @@ export function AnalyticsPage() {
                               '_blank',
                               'noopener,noreferrer'
                             );
+                            const imgCount = (
+                              selectedReport.reportAttachments || []
+                            ).filter((a) => a.fileType === 'image').length;
                             pushToast({
                               type: 'success',
-                              title: 'Full .md Report Copied & Ready in Clipboard!',
+                              title: 'Full .md Report Copied & Gemini Opened!',
                               description:
-                                'Gemini Chat opened — press Ctrl+V (or Paste) to drop the complete Markdown report.',
+                                imgCount > 0
+                                  ? `Paste your .md text (Ctrl+V), then click Copy Photo above to paste your ${imgCount} image(s) into Gemini too!`
+                                  : 'Gemini Chat opened — press Ctrl+V (or Paste) to drop the complete Markdown report.',
                             });
                           }}
                         >
