@@ -729,12 +729,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       </div>
 
-      {/* Mobile Slide-Out Side Navbar Drawer Portaled to document.body (never clipped on Chrome/Safari) */}
+      {/* Mobile Slide-Out Side Navbar Drawer Portaled to document.body (uses ModalDrawer fixed wrapper pattern) */}
       {typeof document !== 'undefined' &&
         createPortal(
           <AnimatePresence>
             {mobileDrawerOpen && (
-              <>
+              <div className="md:hidden fixed inset-0 z-[999] flex items-stretch p-2 sm:p-3">
                 <motion.div
                   key="mobile-drawer-backdrop"
                   initial={{ opacity: 0 }}
@@ -742,16 +742,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   exit={{ opacity: 0 }}
                   transition={{ duration: 0.18 }}
                   onClick={() => setMobileDrawerOpen(false)}
-                  className="md:hidden fixed inset-0 z-[998] bg-black/75 backdrop-blur-sm"
+                  className="fixed inset-0 bg-black/75 backdrop-blur-sm"
                 />
                 <motion.aside
                   key="mobile-drawer-panel"
                   aria-label="Mobile Side Navigation"
-                  initial={{ x: '-100%', opacity: 0.7 }}
+                  initial={{ x: '-100%', opacity: 0.8 }}
                   animate={{ x: 0, opacity: 1 }}
-                  exit={{ x: '-100%', opacity: 0.7 }}
+                  exit={{ x: '-100%', opacity: 0.8 }}
                   transition={{ type: 'spring', stiffness: 360, damping: 32 }}
-                  className="md:hidden fixed inset-y-2 left-2 z-[999] w-[80vw] max-w-[310px] obsidian-glass-elevated specular-border rounded-3xl p-4 flex flex-col justify-between shadow-[0_24px_70px_rgba(0,0,0,0.92)] overflow-y-auto"
+                  className="relative z-10 w-[82vw] max-w-[310px] h-full bg-[#0B0E18]/95 border border-white/15 rounded-3xl p-4 flex flex-col justify-between shadow-[0_24px_70px_rgba(0,0,0,0.92)] overflow-y-auto"
                 >
                   <div>
                     {/* Drawer Brand Header */}
@@ -866,7 +866,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     )}
                   </div>
                 </motion.aside>
-              </>
+              </div>
             )}
           </AnimatePresence>,
           document.body

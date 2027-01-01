@@ -114,31 +114,6 @@
       linear-gradient(155deg, rgba(17, 21, 34, 0.82) 0%, rgba(8, 10, 17, 0.94) 100%);
   }
 
-  .specular-border {
-    position: relative;
-  }
-
-  .specular-border::before {
-    content: '';
-    position: absolute;
-    inset: 0;
-    border-radius: inherit;
-    padding: 1px;
-    background: linear-gradient(
-      135deg,
-      rgba(255, 255, 255, 0.16),
-      rgba(255, 255, 255, 0.04) 45%,
-      color-mix(in srgb, var(--grind-secondary) 22%, transparent) 75%,
-      color-mix(in srgb, var(--grind-primary) 26%, transparent)
-    );
-    -webkit-mask:
-      linear-gradient(#fff 0 0) content-box,
-      linear-gradient(#fff 0 0);
-    -webkit-mask-composite: xor;
-    mask-composite: exclude;
-    pointer-events: none;
-  }
-
   .amber-hatch-bg {
     background-image: repeating-linear-gradient(
       -45deg,
@@ -172,6 +147,33 @@
 
   .font-signature {
     font-family: 'Great Vibes', 'Cormorant Garamond', cursive;
+  }
+}
+
+@layer components {
+  .specular-border {
+    position: relative;
+  }
+
+  .specular-border::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: 1px;
+    background: linear-gradient(
+      135deg,
+      rgba(255, 255, 255, 0.16),
+      rgba(255, 255, 255, 0.04) 45%,
+      color-mix(in srgb, var(--grind-secondary) 22%, transparent) 75%,
+      color-mix(in srgb, var(--grind-primary) 26%, transparent)
+    );
+    -webkit-mask:
+      linear-gradient(#fff 0 0) content-box,
+      linear-gradient(#fff 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    pointer-events: none;
   }
 }
 
