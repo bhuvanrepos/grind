@@ -15,6 +15,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
+import { useCoarseNowMs } from '../../contexts/ClockContext';
 import type { ImportantDateEntry } from '../../types/models';
 import {
   calculateDaysRemaining,
@@ -72,10 +73,10 @@ function computeTargetMarch31(today: Date): Date {
 }
 
 export function FloatingCalendarPopover({ compact = false }: { compact?: boolean }) {
+  const nowMs = useCoarseNowMs();
   const {
     user,
     cycles,
-    nowMs,
     setActivePage,
     settings,
     universalDates,
@@ -580,7 +581,7 @@ export function FloatingCalendarPopover({ compact = false }: { compact?: boolean
           </div>
 
           {/* Inspected Date Important Events List (Supports Multiple Private & Universal Events) */}
-          <AnimatePresence mode="wait">
+          <AnimatePresence>
             {inspectedEntries.length > 0 && (
               <motion.div
                 key={inspectedKey}

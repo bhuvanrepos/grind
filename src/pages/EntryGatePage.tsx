@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { motion, useMotionValue, useTransform } from 'framer-motion';
 import { ChevronUp, Clock, LockOpen } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
+import { useNowMs } from '../contexts/ClockContext';
 import { useViewport } from '../hooks/useViewport';
 import { useResolvedMediaUrl } from '../hooks/useResolvedMediaUrl';
 import { formatDurationHMS } from '../utils/time';
@@ -18,7 +19,8 @@ export function EntryGatePage({
   mode = 'default',
   onUnlockOverride,
 }: EntryGatePageProps) {
-  const { settings, unlockGate, activeCycle, nowMs } = useApp();
+  const { settings, unlockGate, activeCycle } = useApp();
+  const nowMs = useNowMs();
   const { isMobile } = useViewport();
   const [unlocking, setUnlocking] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState<number>(5);

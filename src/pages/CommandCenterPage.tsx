@@ -22,6 +22,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
+import { useNowMs } from '../contexts/ClockContext';
 import { useToast } from '../contexts/ToastContext';
 import {
   buildGeminiPrefillUrl,
@@ -66,8 +67,8 @@ const EMERGENCY_PRESETS = [
 ];
 
 export function CommandCenterPage() {
+  const nowMs = useNowMs();
   const {
-    nowMs,
     activeCycle,
     cycles,
     sessions,

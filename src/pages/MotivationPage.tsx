@@ -1016,7 +1016,7 @@ export function MotivationPage() {
   if (isMobile && !mobileAccepted) {
     return (
       <div className="min-h-[68vh] flex items-center justify-center p-3">
-        <AnimatePresence mode="wait">
+        <AnimatePresence>
           <motion.div
             key="mobile-studio-prompt"
             initial={{ opacity: 0, scale: 0.92, y: 18 }}

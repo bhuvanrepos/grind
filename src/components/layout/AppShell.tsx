@@ -20,8 +20,9 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
+import { useNowMs } from '../../contexts/ClockContext';
 import { useToast } from '../../contexts/ToastContext';
-import type { PageId } from '../../types/models';
+import type { Cycle, PageId } from '../../types/models';
 import {
   buildGeminiPrefillUrl,
   buildGeminiReadyPrompt,
@@ -91,6 +92,107 @@ const NAV_ITEMS: Array<{
   },
 ];
 
+class PageErrorBoundary extends React.Component<
+  { resetKey: string; children: React.ReactNode },
+  { hasError: boolean; message: string }
+> {
+  constructor(props: { resetKey: string; children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false, message: '' };
+  }
+
+  static getDerivedStateFromError(error: Error) {
+    return { hasError: true, message: error?.message || 'Unexpected render error' };
+  }
+
+  componentDidUpdate(prevProps: { resetKey: string }) {
+    if (prevProps.resetKey !== this.props.resetKey && this.state.hasError) {
+      this.setState({ hasError: false, message: '' });
+    }
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="obsidian-glass rounded-2xl p-8 text-center space-y-3 border border-accent-crimson/40">
+          <div className="text-base font-bold text-white">
+            Page Render Recovery
+          </div>
+          <p className="text-xs text-slate-300 max-w-md mx-auto">
+            {this.state.message}
+          </p>
+          <button
+            type="button"
+            onClick={() => this.setState({ hasError: false, message: '' })}
+            className="px-4 py-2 rounded-full bg-accent-cyan/20 border border-accent-cyan/40 text-xs font-semibold text-white hover:bg-accent-cyan/30"
+          >
+            Reload View
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+function HeaderLiveTaskPill({
+  activeCycle,
+  onClick,
+  sandboxMode,
+  whitelistCount,
+  slotIndex,
+}: {
+  activeCycle: Cycle | null;
+  onClick: () => void;
+  sandboxMode: boolean;
+  whitelistCount: number;
+  slotIndex: number;
+}) {
+  const nowMs = useNowMs();
+  const liveRunningTask = useMemo(() => {
+    if (!activeCycle?.activeTaskId) return null;
+    const task = activeCycle.tasks.find((t) => t.id === activeCycle.activeTaskId);
+    if (!task) return null;
+    const delta = task.startedAtMs
+      ? Math.max(0, Math.floor((nowMs - task.startedAtMs) / 1000))
+      : 0;
+    return {
+      name: task.name,
+      seconds: task.actualSeconds + delta,
+    };
+  }, [activeCycle, nowMs]);
+
+  if (liveRunningTask) {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-full bg-accent-cyan/15 border border-accent-cyan/40 text-[11px] sm:text-xs font-mono text-accent-cyan shadow-glow-cyan whitespace-nowrap shrink-0"
+      >
+        <span className="w-2 h-2 rounded-full bg-accent-cyan animate-ping shrink-0" />
+        <span className="hidden xl:inline max-w-[90px] truncate">
+          {liveRunningTask.name}
+        </span>
+        <span>{formatDurationHMS(liveRunningTask.seconds)}</span>
+      </button>
+    );
+  }
+
+  return (
+    <span
+      title={
+        sandboxMode
+          ? 'Local Sandbox'
+          : `Account Slot ${slotIndex}/${Math.max(whitelistCount, 1)}`
+      }
+      className="hidden 2xl:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.04] border border-white/10 text-[11px] font-mono text-slate-400 whitespace-nowrap shrink-0"
+    >
+      <ShieldCheck className="w-3.5 h-3.5 text-accent-emerald" />
+      {sandboxMode ? 'Sandbox' : 'Private Vault'}
+    </span>
+  );
+}
+
 export function AppShell({ children }: { children: React.ReactNode }) {
   const {
     activePage,
@@ -100,7 +202,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     whitelistStatus,
     signOutUser,
     activeCycle,
-    nowMs,
     lockGateNow,
     settings,
     completionPrompt,
@@ -175,19 +276,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const hasCustomGate = Boolean(
     settings.lockScreenDesktopUrl || settings.lockScreenMobileUrl
   );
-
-  const liveRunningTask = useMemo(() => {
-    if (!activeCycle?.activeTaskId) return null;
-    const task = activeCycle.tasks.find((t) => t.id === activeCycle.activeTaskId);
-    if (!task) return null;
-    const delta = task.startedAtMs
-      ? Math.max(0, Math.floor((nowMs - task.startedAtMs) / 1000))
-      : 0;
-    return {
-      name: task.name,
-      seconds: task.actualSeconds + delta,
-    };
-  }, [activeCycle, nowMs]);
 
   return (
     <div className="relative z-10 min-h-[100dvh] flex flex-col items-center px-2 sm:px-5 lg:px-8 py-2.5 sm:py-6 pb-[calc(5.8rem+env(safe-area-inset-bottom))] md:pb-8">
@@ -408,24 +496,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   <FloatingCalendarPopover compact />
                 </div>
               )}
-              {liveRunningTask ? (
-                <button
-                  type="button"
-                  onClick={() => setActivePage('command-center')}
-                  className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-full bg-accent-cyan/15 border border-accent-cyan/40 text-[11px] sm:text-xs font-mono text-accent-cyan shadow-glow-cyan whitespace-nowrap shrink-0"
-                >
-                  <span className="w-2 h-2 rounded-full bg-accent-cyan animate-ping shrink-0" />
-                  <span className="hidden xl:inline max-w-[90px] truncate">
-                    {liveRunningTask.name}
-                  </span>
-                  <span>{formatDurationHMS(liveRunningTask.seconds)}</span>
-                </button>
-              ) : (
-                <span className="hidden 2xl:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.04] border border-white/10 text-[11px] font-mono text-slate-400 whitespace-nowrap shrink-0">
-                  <ShieldCheck className="w-3.5 h-3.5 text-accent-emerald" />
-                  {sandboxMode ? 'Sandbox' : 'Private Vault'}
-                </span>
-              )}
+              <HeaderLiveTaskPill
+                activeCycle={activeCycle}
+                onClick={() => setActivePage('command-center')}
+                sandboxMode={sandboxMode}
+                whitelistCount={whitelistStatus.whitelistCount}
+                slotIndex={whitelistStatus.slotIndex}
+              />
 
               {hasCustomGate && (
                 <button
@@ -596,19 +673,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             )}
           </AnimatePresence>
 
-          {/* Page Content Canvas */}
+          {/* Page Content Canvas (non-blocking transition so fast tab switching never hangs blank) */}
           <main className="p-4 sm:p-6 lg:p-8">
-            <AnimatePresence mode="wait">
+            <PageErrorBoundary resetKey={activePage}>
               <motion.div
                 key={activePage}
-                initial={{ opacity: 0, y: 12, scale: 0.995 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: -8, scale: 0.995 }}
-                transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
               >
                 {children}
               </motion.div>
-            </AnimatePresence>
+            </PageErrorBoundary>
           </main>
         </div>
       </div>

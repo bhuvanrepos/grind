@@ -7,6 +7,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import { ClockProvider } from './ClockContext';
 import {
   onAuthStateChanged,
   signInWithPopup,
@@ -126,8 +127,7 @@ interface AppContextValue {
   completeOnboarding: () => Promise<void>;
   replayOnboarding: () => void;
 
-  // Clock & Live Data
-  nowMs: number;
+  // Live Data
   cycles: Cycle[];
   activeCycle: Cycle | null;
   sessions: SessionLog[];
@@ -258,7 +258,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [isLocked, setIsLocked] = useState<boolean>(false);
   const [gateCheckedForSession, setGateCheckedForSession] = useState<boolean>(false);
   const [showOnboarding, setShowOnboarding] = useState<boolean>(false);
-  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [cycleBoundaryTick, setCycleBoundaryTick] = useState<number>(0);
 
   const [cycles, setCycles] = useState<Cycle[]>([]);
   const [sessions, setSessions] = useState<SessionLog[]>([]);
@@ -308,10 +308,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     applyThemeAndFontToDocument(settings.themeId, settings.fontPreset);
   }, [settings.themeId, settings.fontPreset]);
 
-  // Live 1-second master clock
+  // Background monitor trigger (runs every 1s via ref without re-rendering AppProvider)
+  const backgroundTickRef = useRef<() => void>(() => {});
   useEffect(() => {
     const id = window.setInterval(() => {
-      setNowMs(Date.now());
+      backgroundTickRef.current();
     }, 1000);
     return () => window.clearInterval(id);
   }, []);
@@ -492,13 +493,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [effectiveAllowed, settings, gateCheckedForSession]);
 
   const activeCycle = useMemo(() => {
+    const t = Date.now();
     return (
       cycles.find(
         (c) =>
-          (c.status === 'ACTIVE' || c.status === 'PAUSED') && nowMs < c.endsAtMs
+          (c.status === 'ACTIVE' || c.status === 'PAUSED') && t < c.endsAtMs
       ) || null
     );
-  }, [cycles, nowMs]);
+  }, [cycles, cycleBoundaryTick]);
 
   const persistCycle = useCallback(
     async (cycle: Cycle) => {
@@ -671,16 +673,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [cycles, sessions, settings, syncReportForCycle, persistReport, pushToast]
   );
 
-  // Automatic 24-hour completion & unexported next-day report detection
-  useEffect(() => {
+  // Automatic 24-hour completion & unexported next-day report detection (triggered cleanly via effect & 1s ref)
+  const checkCycleCompletionAndExports = useCallback(() => {
     if (!effectiveAllowed || cycles.length === 0) return;
+    const now = Date.now();
 
     for (const cycle of cycles) {
       if (exportInFlightRef.current.has(cycle.id)) continue;
 
       const isExpiredActive =
         (cycle.status === 'ACTIVE' || cycle.status === 'PAUSED') &&
-        nowMs >= cycle.endsAtMs;
+        now >= cycle.endsAtMs;
 
       const existingReport = reports.find((r) => r.cycleId === cycle.id);
       const isUnexportedCompleted =
@@ -688,8 +691,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
       if (isExpiredActive) {
         exportInFlightRef.current.add(cycle.id);
+        setCycleBoundaryTick((t) => t + 1);
         const finalizeExpired = async () => {
-          const cappedEnd = Math.min(cycle.endsAtMs, nowMs);
+          const cappedEnd = Math.min(cycle.endsAtMs, now);
           const updatedTasks = cycle.tasks.map((t) => {
             if (t.status !== 'ACTIVE' || !t.startedAtMs) return t;
             const delta = Math.max(0, Math.floor((cappedEnd - t.startedAtMs) / 1000));
@@ -769,7 +773,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     cycles,
     sessions,
     reports,
-    nowMs,
     settings,
     persistSession,
     persistCycle,
@@ -778,6 +781,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     pushToast,
     exportReportToGemini,
   ]);
+
+  useEffect(() => {
+    checkCycleCompletionAndExports();
+  }, [checkCycleCompletionAndExports]);
 
   // Pause active task cleanly
   const pauseActiveTask = useCallback(
@@ -873,133 +880,123 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [effectiveAllowed, activeCycle, sessions, persistSession, sandboxMode, currentUser]);
 
   // Auto-stop running task immediately when it reaches its planned target span (prevents extra overtime counting)
-  useEffect(() => {
-    if (!effectiveAllowed || !activeCycle?.activeTaskId) return;
-    const runningTask = activeCycle.tasks.find(
-      (t) => t.id === activeCycle.activeTaskId && t.status === 'ACTIVE' && t.startedAtMs
-    );
-    if (!runningTask || !runningTask.startedAtMs) return;
-
-    const targetSeconds = getTaskTargetSeconds(runningTask);
-    if (targetSeconds <= 0) return;
-
-    const delta = Math.max(0, Math.floor((nowMs - runningTask.startedAtMs) / 1000));
-    const totalElapsed = runningTask.actualSeconds + delta;
-    if (totalElapsed < targetSeconds) return;
-
-    const lockKey = `${activeCycle.id}_${runningTask.id}_${targetSeconds}`;
-    if (autoStopInFlightRef.current.has(lockKey)) return;
-    autoStopInFlightRef.current.add(lockKey);
-
-    const stopAtTarget = async () => {
-      const remainingAtStart = Math.max(0, targetSeconds - runningTask.actualSeconds);
-      const exactStopMs = runningTask.startedAtMs! + remainingAtStart * 1000;
-
-      let nextSessions = sessions;
-      const openSession = sessions.find(
-        (s) =>
-          s.cycleId === activeCycle.id &&
-          s.taskId === runningTask.id &&
-          s.endTimeMs === null
-      );
-      if (openSession) {
-        const closed: SessionLog = {
-          ...openSession,
-          endTimeMs: Math.max(openSession.startTimeMs, exactStopMs),
-          durationSeconds: Math.max(
-            0,
-            Math.floor((Math.max(openSession.startTimeMs, exactStopMs) - openSession.startTimeMs) / 1000)
-          ),
-          lastHeartbeatMs: exactStopMs,
-        };
-        await persistSession(closed);
-        nextSessions = sessions.map((s) => (s.id === closed.id ? closed : s));
-      }
-
-      const updatedTasks = activeCycle.tasks.map((t) =>
-        t.id === runningTask.id
-          ? {
-              ...t,
-              status: 'PAUSED' as const,
-              actualSeconds: targetSeconds,
-              startedAtMs: null,
-            }
-          : t
-      );
-
-      const updatedCycle: Cycle = {
-        ...activeCycle,
-        status: 'ACTIVE',
-        activeTaskId: null,
-        lastHeartbeatMs: Date.now(),
-        tasks: updatedTasks,
-        updatedAtMs: Date.now(),
-      };
-      await persistCycle(updatedCycle);
-      await syncReportForCycle(updatedCycle, nextSessions);
-
-      pushToast({
-        type: 'warning',
-        title: `Planned Timer Finished: ${runningTask.name}`,
-        description: `Stopped cleanly at ${formatCompactTimerSpan(targetSeconds)}. Add Extra Time if you need more, or click Complete.`,
-      });
-      playAlertTone('task-complete');
-      triggerDesktopBrowserNotification(
-        `Task Timer Finished: ${runningTask.name}`,
-        `Reached planned target (${formatCompactTimerSpan(targetSeconds)}). Add Extra Time or mark Complete.`
-      );
-    };
-
-    void stopAtTarget();
-  }, [
-    effectiveAllowed,
-    activeCycle,
-    sessions,
-    nowMs,
-    persistSession,
-    persistCycle,
-    syncReportForCycle,
-    pushToast,
-  ]);
-
-  // 10-Minute-Left Task Notification WITH SOUND + 23rd-Hour Markdown Reminder WITH SOUND
-  useEffect(() => {
+  const checkActiveTaskTimersAndAlerts = useCallback(() => {
     if (!effectiveAllowed || !activeCycle) return;
+    const now = Date.now();
 
-    // A) Check 10 minutes remaining on active running task
     if (activeCycle.activeTaskId) {
       const runningTask = activeCycle.tasks.find(
         (t) => t.id === activeCycle.activeTaskId && t.status === 'ACTIVE' && t.startedAtMs
       );
       if (runningTask && runningTask.startedAtMs) {
         const targetSeconds = getTaskTargetSeconds(runningTask);
-        const delta = Math.max(0, Math.floor((nowMs - runningTask.startedAtMs) / 1000));
-        const totalElapsed = runningTask.actualSeconds + delta;
-        const remaining = targetSeconds - totalElapsed;
+        if (targetSeconds > 0) {
+          const delta = Math.max(0, Math.floor((now - runningTask.startedAtMs) / 1000));
+          const totalElapsed = runningTask.actualSeconds + delta;
+          const remaining = targetSeconds - totalElapsed;
 
-        if (targetSeconds > 600 && remaining > 0 && remaining <= 600) {
-          const warnKey = `${activeCycle.id}_${runningTask.id}_${targetSeconds}`;
-          if (!notified10MinRef.current.has(warnKey)) {
-            notified10MinRef.current.add(warnKey);
-            playAlertTone('task-10m');
-            pushToast({
-              type: 'warning',
-              title: `10 Minutes Left: ${runningTask.name}`,
-              description:
-                'Less than 10 minutes remain on your planned task timer. Wrap up or prepare Extra Time.',
-            });
-            triggerDesktopBrowserNotification(
-              `10 Minutes Remaining — ${runningTask.name}`,
-              'Wrap up this task before its timer stops automatically.'
-            );
+          // 10-minute remaining chime + notification
+          if (targetSeconds > 600 && remaining > 0 && remaining <= 600) {
+            const warnKey = `${activeCycle.id}_${runningTask.id}_${targetSeconds}`;
+            if (!notified10MinRef.current.has(warnKey)) {
+              notified10MinRef.current.add(warnKey);
+              playAlertTone('task-10m');
+              pushToast({
+                type: 'warning',
+                title: `10 Minutes Left: ${runningTask.name}`,
+                description:
+                  'Less than 10 minutes remain on your planned task timer. Wrap up or prepare Extra Time.',
+              });
+              triggerDesktopBrowserNotification(
+                `10 Minutes Remaining — ${runningTask.name}`,
+                'Wrap up this task before its timer stops automatically.'
+              );
+            }
+          }
+
+          // Planned target auto-stop
+          if (totalElapsed >= targetSeconds) {
+            const lockKey = `${activeCycle.id}_${runningTask.id}_${targetSeconds}`;
+            if (!autoStopInFlightRef.current.has(lockKey)) {
+              autoStopInFlightRef.current.add(lockKey);
+
+              const stopAtTarget = async () => {
+                const remainingAtStart = Math.max(0, targetSeconds - runningTask.actualSeconds);
+                const exactStopMs = runningTask.startedAtMs! + remainingAtStart * 1000;
+
+                let nextSessions = sessions;
+                const openSession = sessions.find(
+                  (s) =>
+                    s.cycleId === activeCycle.id &&
+                    s.taskId === runningTask.id &&
+                    s.endTimeMs === null
+                );
+                if (openSession) {
+                  const closed: SessionLog = {
+                    ...openSession,
+                    endTimeMs: Math.max(openSession.startTimeMs, exactStopMs),
+                    durationSeconds: Math.max(
+                      0,
+                      Math.floor(
+                        (Math.max(openSession.startTimeMs, exactStopMs) -
+                          openSession.startTimeMs) /
+                          1000
+                      )
+                    ),
+                    lastHeartbeatMs: exactStopMs,
+                  };
+                  await persistSession(closed);
+                  nextSessions = sessions.map((s) => (s.id === closed.id ? closed : s));
+                }
+
+                const updatedTasks = activeCycle.tasks.map((t) =>
+                  t.id === runningTask.id
+                    ? {
+                        ...t,
+                        status: 'PAUSED' as const,
+                        actualSeconds: targetSeconds,
+                        startedAtMs: null,
+                      }
+                    : t
+                );
+
+                const updatedCycle: Cycle = {
+                  ...activeCycle,
+                  status: 'ACTIVE',
+                  activeTaskId: null,
+                  lastHeartbeatMs: Date.now(),
+                  tasks: updatedTasks,
+                  updatedAtMs: Date.now(),
+                };
+                await persistCycle(updatedCycle);
+                await syncReportForCycle(updatedCycle, nextSessions);
+
+                pushToast({
+                  type: 'warning',
+                  title: `Planned Timer Finished: ${runningTask.name}`,
+                  description: `Stopped cleanly at ${formatCompactTimerSpan(
+                    targetSeconds
+                  )}. Add Extra Time if you need more, or click Complete.`,
+                });
+                playAlertTone('task-complete');
+                triggerDesktopBrowserNotification(
+                  `Task Timer Finished: ${runningTask.name}`,
+                  `Reached planned target (${formatCompactTimerSpan(
+                    targetSeconds
+                  )}). Add Extra Time or mark Complete.`
+                );
+              };
+
+              void stopAtTarget();
+            }
           }
         }
       }
     }
 
-    // B) Check 23rd-Hour milestone (final 1 hour before 24h cycle locks!)
-    const elapsedMs = nowMs - activeCycle.startedAtMs;
-    if (elapsedMs >= 23 * 3600 * 1000 && nowMs < activeCycle.endsAtMs) {
+    // Check 23rd-Hour milestone (final 1 hour before 24h cycle locks!)
+    const elapsedMs = now - activeCycle.startedAtMs;
+    if (elapsedMs >= 23 * 3600 * 1000 && now < activeCycle.endsAtMs) {
       if (!notified23HrRef.current.has(activeCycle.id)) {
         notified23HrRef.current.add(activeCycle.id);
         playAlertTone('hour-23');
@@ -1017,7 +1014,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         );
       }
     }
-  }, [effectiveAllowed, activeCycle, nowMs, pushToast]);
+  }, [
+    effectiveAllowed,
+    activeCycle,
+    sessions,
+    persistSession,
+    persistCycle,
+    syncReportForCycle,
+    pushToast,
+  ]);
+
+  useEffect(() => {
+    backgroundTickRef.current = () => {
+      checkCycleCompletionAndExports();
+      checkActiveTaskTimersAndAlerts();
+    };
+  }, [checkCycleCompletionAndExports, checkActiveTaskTimersAndAlerts]);
 
   // Continuous background operation: active task & 24h timers rely on persisted Firebase timestamps
   // and remain running across page refreshes or closing/reopening the app until paused, completed, or stopped.
@@ -2094,7 +2106,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setIsLocked(false);
       setShowOnboarding(true);
     },
-    nowMs,
     cycles,
     activeCycle,
     sessions,
@@ -2143,7 +2154,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     updateSettings,
   };
 
-  return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
+  return (
+    <AppContext.Provider value={value}>
+      <ClockProvider>{children}</ClockProvider>
+    </AppContext.Provider>
+  );
 }
 
 export function useApp() {

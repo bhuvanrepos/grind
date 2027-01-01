@@ -34,6 +34,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
+import { useCoarseNowMs } from '../contexts/ClockContext';
 import { useResolvedMediaUrl } from '../hooks/useResolvedMediaUrl';
 import { useToast } from '../contexts/ToastContext';
 import { uploadUserFile } from '../services/storageService';
@@ -221,7 +222,6 @@ export function AnalyticsPage() {
     sessions,
     reports,
     assets,
-    nowMs,
     addManualSessionEntry,
     submitTaskReportEntry,
     saveCycleReportNotes,
@@ -230,6 +230,7 @@ export function AnalyticsPage() {
     deleteStudyAsset,
   } = useApp();
   const { pushToast } = useToast();
+  const nowMs = useCoarseNowMs();
 
   const [tab, setTab] = useState<AnalyticsTab>('graphs');
   const [cycleSearch, setCycleSearch] = useState('');
@@ -1059,7 +1060,7 @@ export function AnalyticsPage() {
 
                 {/* Live Animated Hover Inspector Bar */}
                 <div className="min-h-[38px] mb-3 flex items-center">
-                  <AnimatePresence mode="wait">
+                  <AnimatePresence>
                     {hoveredGantt ? (
                       <motion.div
                         key={hoveredGantt.id}
@@ -1355,6 +1356,7 @@ export function AnalyticsPage() {
                           wrapperStyle={{ fontSize: '12px', paddingTop: '8px' }}
                         />
                         <Bar
+                          isAnimationActive={false}
                           dataKey="AutoMins"
                           name="Hourly Auto (m)"
                           stackId="hr"
@@ -1362,6 +1364,7 @@ export function AnalyticsPage() {
                           radius={[3, 3, 0, 0]}
                         />
                         <Bar
+                          isAnimationActive={false}
                           dataKey="ManualMins"
                           name="Hourly Manual (m)"
                           stackId="hr"
@@ -1369,6 +1372,7 @@ export function AnalyticsPage() {
                           radius={[3, 3, 0, 0]}
                         />
                         <Line
+                          isAnimationActive={false}
                           type="monotone"
                           dataKey="Cumulative"
                           name="Total Cumulative (m)"
@@ -1377,6 +1381,7 @@ export function AnalyticsPage() {
                           dot={{ r: 3, fill: '#FB7185' }}
                         />
                         <Line
+                          isAnimationActive={false}
                           type="monotone"
                           dataKey="TargetPace"
                           name="Target Pace (m)"
@@ -1418,6 +1423,7 @@ export function AnalyticsPage() {
                           wrapperStyle={{ fontSize: '12px', paddingTop: '8px' }}
                         />
                         <Bar
+                          isAnimationActive={false}
                           dataKey="Planned"
                           name="Planned Target (m)"
                           fill="#818CF8"
@@ -1434,6 +1440,7 @@ export function AnalyticsPage() {
                           ))}
                         </Bar>
                         <Bar
+                          isAnimationActive={false}
                           dataKey="Automated"
                           name="Automated Logged (m)"
                           fill="#00F0FF"
@@ -1444,6 +1451,7 @@ export function AnalyticsPage() {
                           ))}
                         </Bar>
                         <Bar
+                          isAnimationActive={false}
                           dataKey="Manual"
                           name="Manual Logged (m)"
                           stackId="actual"
