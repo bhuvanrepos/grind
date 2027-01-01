@@ -316,27 +316,32 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         {/* Spatial Floating Obsidian Glass Window (adapted from Reference Images 1 & 2) */}
         <div className="flex-1 min-w-0 spatial-window specular-border rounded-[24px] sm:rounded-[30px] overflow-hidden">
           {/* Top Spatial Navigation Bar */}
-          <header className="relative z-30 flex items-center justify-between gap-2 sm:gap-3 px-3.5 sm:px-6 h-14 sm:h-16 border-b border-white/[0.07] bg-black/20">
-            {/* Left Emblem + Single-Line Horizontal Nav Tabs */}
-            <div className="flex items-center gap-4 lg:gap-6 min-w-0">
+          <header className="relative z-30 flex items-center justify-between gap-2.5 sm:gap-4 px-3.5 sm:px-5 lg:px-6 h-14 sm:h-16 border-b border-white/[0.07] bg-black/20">
+            {/* Left Emblem + Active Mobile Page + Non-Overlapping Horizontal Nav Tabs */}
+            <div className="flex items-center gap-2.5 lg:gap-4 min-w-0 flex-1">
               <button
                 type="button"
                 onClick={() => setActivePage('command-center')}
-                className="flex items-center gap-2.5 shrink-0 group text-left whitespace-nowrap"
+                className="flex items-center gap-2 shrink-0 group text-left whitespace-nowrap"
               >
-                <div className="w-9 h-9 rounded-full overflow-hidden border border-amber-400/55 shadow-[0_0_18px_rgba(245,158,11,0.38)] bg-[#07090F] shrink-0 group-hover:scale-105 transition-transform">
+                <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-full overflow-hidden border border-amber-400/55 shadow-[0_0_18px_rgba(245,158,11,0.38)] bg-[#07090F] shrink-0 group-hover:scale-105 transition-transform">
                   <img
                     src="/images/logo.png"
                     alt="G.R.I.N.D"
                     className="w-full h-full object-cover scale-[1.12]"
                   />
                 </div>
-                <span className="hidden sm:inline font-montega text-base font-bold tracking-[0.16em] text-amber-200 group-hover:text-white transition-colors whitespace-nowrap">
+                <span className="inline md:hidden lg:inline font-montega text-sm xl:text-base font-bold tracking-[0.14em] text-amber-200 group-hover:text-white transition-colors whitespace-nowrap">
                   G.R.I.N.D
                 </span>
               </button>
 
-              <nav className="hidden md:flex items-center gap-1 xl:gap-1.5">
+              {/* Current Page Pill on Mobile */}
+              <span className="md:hidden inline-flex items-center px-2 py-0.5 rounded-full bg-white/[0.06] border border-white/10 text-[10px] font-mono text-accent-cyan truncate max-w-[110px]">
+                {NAV_ITEMS.find((n) => n.id === activePage)?.label}
+              </span>
+
+              <nav className="hidden md:flex items-center gap-0.5 lg:gap-1 xl:gap-1.5 min-w-0 overflow-x-auto no-scrollbar py-1">
                 {NAV_ITEMS.map((item) => {
                   const active = activePage === item.id;
                   const isHovered = hoveredTopId === item.id;
@@ -348,11 +353,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       onMouseEnter={() => setHoveredTopId(item.id)}
                       onMouseLeave={() => setHoveredTopId(null)}
                       animate={{
-                        scale: active ? 1.05 : isHovered ? 1.02 : 1,
+                        scale: active ? 1.04 : isHovered ? 1.02 : 1,
                       }}
                       whileTap={{ scale: 0.94 }}
                       transition={{ type: 'spring', stiffness: 420, damping: 24 }}
-                      className={`relative whitespace-nowrap shrink-0 px-3 xl:px-3.5 py-1.5 rounded-full text-xs xl:text-sm font-semibold transition-colors ${
+                      className={`relative whitespace-nowrap shrink-0 px-2.5 xl:px-3 py-1.5 rounded-full text-xs lg:text-[13px] font-semibold transition-colors ${
                         active
                           ? 'text-white'
                           : 'text-slate-400 hover:text-slate-100'
@@ -396,27 +401,27 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </nav>
             </div>
 
-            {/* Right Status Pill, Floating Calendar, Lock Gate & Profile Pill */}
-            <div className="flex items-center gap-2 shrink-0">
+            {/* Right Status Pill, Compact Floating Calendar, Lock Gate & Profile Pill */}
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
               {activePage !== 'command-center' && (
-                <div className="hidden xl:block">
-                  <FloatingCalendarPopover />
+                <div className="hidden lg:block">
+                  <FloatingCalendarPopover compact />
                 </div>
               )}
               {liveRunningTask ? (
                 <button
                   type="button"
                   onClick={() => setActivePage('command-center')}
-                  className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-accent-cyan/15 border border-accent-cyan/40 text-xs font-mono text-accent-cyan shadow-glow-cyan whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-full bg-accent-cyan/15 border border-accent-cyan/40 text-[11px] sm:text-xs font-mono text-accent-cyan shadow-glow-cyan whitespace-nowrap shrink-0"
                 >
-                  <span className="w-2 h-2 rounded-full bg-accent-cyan animate-ping" />
-                  <span className="hidden sm:inline max-w-[100px] truncate">
+                  <span className="w-2 h-2 rounded-full bg-accent-cyan animate-ping shrink-0" />
+                  <span className="hidden xl:inline max-w-[90px] truncate">
                     {liveRunningTask.name}
                   </span>
                   <span>{formatDurationHMS(liveRunningTask.seconds)}</span>
                 </button>
               ) : (
-                <span className="hidden 2xl:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.04] border border-white/10 text-[11px] font-mono text-slate-400 whitespace-nowrap">
+                <span className="hidden 2xl:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.04] border border-white/10 text-[11px] font-mono text-slate-400 whitespace-nowrap shrink-0">
                   <ShieldCheck className="w-3.5 h-3.5 text-accent-emerald" />
                   {sandboxMode ? 'Sandbox' : 'Private Vault'}
                 </span>
@@ -612,7 +617,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <nav
         aria-label="Mobile Navigation"
         style={{ bottom: 'max(0.6rem, env(safe-area-inset-bottom))' }}
-        className="md:hidden fixed inset-x-2.5 z-40 obsidian-glass-elevated specular-border rounded-2xl px-1 py-1.5 flex items-center justify-between shadow-2xl"
+        className="md:hidden fixed inset-x-2.5 z-40 obsidian-glass-elevated specular-border rounded-2xl px-1 py-1.5 grid grid-cols-6 items-center shadow-2xl"
       >
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;

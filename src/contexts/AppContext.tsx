@@ -80,6 +80,7 @@ import {
   TWENTY_FOUR_HOURS_MS,
 } from '../utils/time';
 import { applyThemeAndFontToDocument } from '../utils/themes';
+import { playAlertTone, triggerDesktopBrowserNotification } from '../utils/sound';
 import { compileCycleMarkdownReport } from '../utils/markdown';
 import { createId } from '../utils/uid';
 import { useToast } from './ToastContext';
@@ -279,6 +280,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const exportInFlightRef = useRef<Set<string>>(new Set());
   const autoStopInFlightRef = useRef<Set<string>>(new Set());
+  const notified10MinRef = useRef<Set<string>>(new Set());
+  const notified23HrRef = useRef<Set<string>>(new Set());
 
   const currentUser = useMemo(() => {
     if (sandboxMode) {
@@ -940,6 +943,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         title: `Planned Timer Finished: ${runningTask.name}`,
         description: `Stopped cleanly at ${formatCompactTimerSpan(targetSeconds)}. Add Extra Time if you need more, or click Complete.`,
       });
+      playAlertTone('task-complete');
+      triggerDesktopBrowserNotification(
+        `Task Timer Finished: ${runningTask.name}`,
+        `Reached planned target (${formatCompactTimerSpan(targetSeconds)}). Add Extra Time or mark Complete.`
+      );
     };
 
     void stopAtTarget();
@@ -953,6 +961,63 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     syncReportForCycle,
     pushToast,
   ]);
+
+  // 10-Minute-Left Task Notification WITH SOUND + 23rd-Hour Markdown Reminder WITH SOUND
+  useEffect(() => {
+    if (!effectiveAllowed || !activeCycle) return;
+
+    // A) Check 10 minutes remaining on active running task
+    if (activeCycle.activeTaskId) {
+      const runningTask = activeCycle.tasks.find(
+        (t) => t.id === activeCycle.activeTaskId && t.status === 'ACTIVE' && t.startedAtMs
+      );
+      if (runningTask && runningTask.startedAtMs) {
+        const targetSeconds = getTaskTargetSeconds(runningTask);
+        const delta = Math.max(0, Math.floor((nowMs - runningTask.startedAtMs) / 1000));
+        const totalElapsed = runningTask.actualSeconds + delta;
+        const remaining = targetSeconds - totalElapsed;
+
+        if (targetSeconds > 600 && remaining > 0 && remaining <= 600) {
+          const warnKey = `${activeCycle.id}_${runningTask.id}_${targetSeconds}`;
+          if (!notified10MinRef.current.has(warnKey)) {
+            notified10MinRef.current.add(warnKey);
+            playAlertTone('task-10m');
+            pushToast({
+              type: 'warning',
+              title: `10 Minutes Left: ${runningTask.name}`,
+              description:
+                'Less than 10 minutes remain on your planned task timer. Wrap up or prepare Extra Time.',
+            });
+            triggerDesktopBrowserNotification(
+              `10 Minutes Remaining — ${runningTask.name}`,
+              'Wrap up this task before its timer stops automatically.'
+            );
+          }
+        }
+      }
+    }
+
+    // B) Check 23rd-Hour milestone (final 1 hour before 24h cycle locks!)
+    const elapsedMs = nowMs - activeCycle.startedAtMs;
+    if (elapsedMs >= 23 * 3600 * 1000 && nowMs < activeCycle.endsAtMs) {
+      if (!notified23HrRef.current.has(activeCycle.id)) {
+        notified23HrRef.current.add(activeCycle.id);
+        playAlertTone('hour-23');
+        pushToast({
+          type: 'warning',
+          title: '23rd Hour Entered — Update Your Markdown Report!',
+          description:
+            'Less than 1 hour left before this cycle locks & exports to Gemini. Log all task notes in Reports View now.',
+          actionLabel: 'Open Reports (.md)',
+          onAction: () => setActivePage('analytics'),
+        });
+        triggerDesktopBrowserNotification(
+          'G.R.I.N.D — 23rd Hour Reached',
+          'Log your task-by-task Markdown notes before the 24h cycle permanently locks!'
+        );
+      }
+    }
+  }, [effectiveAllowed, activeCycle, nowMs, pushToast]);
 
   // Continuous background operation: active task & 24h timers rely on persisted Firebase timestamps
   // and remain running across page refreshes or closing/reopening the app until paused, completed, or stopped.

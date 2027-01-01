@@ -223,6 +223,7 @@ export function AnalyticsPage() {
     assets,
     nowMs,
     addManualSessionEntry,
+    submitTaskReportEntry,
     saveCycleReportNotes,
     exportReportToGemini,
     createStudyAsset,
@@ -263,6 +264,10 @@ export function AnalyticsPage() {
   const [wins, setWins] = useState('');
   const [blockers, setBlockers] = useState('');
   const [nextFocus, setNextFocus] = useState('');
+  const [taskDrafts, setTaskDrafts] = useState<
+    Record<string, { summary: string; blockers: string }>
+  >({});
+  const [savingTaskId, setSavingTaskId] = useState<string | null>(null);
   const [reportSearch, setReportSearch] = useState('');
 
   const [uploadOpen, setUploadOpen] = useState(false);
@@ -323,7 +328,63 @@ export function AnalyticsPage() {
     setWins(selectedReport?.overallWins || '');
     setBlockers(selectedReport?.overallBlockers || '');
     setNextFocus(selectedReport?.nextCycleFocus || '');
-  }, [selectedReport?.id]);
+
+    if (!selectedCycle) {
+      setTaskDrafts({});
+      return;
+    }
+    const entryMap = new Map(
+      (selectedReport?.taskEntries || []).map((e) => [e.taskId, e])
+    );
+    const nextDrafts: Record<string, { summary: string; blockers: string }> = {};
+    selectedCycle.tasks.forEach((t) => {
+      const entry = entryMap.get(t.id);
+      nextDrafts[t.id] = {
+        summary: entry?.summary ?? t.reportNote ?? '',
+        blockers: entry?.blockers ?? t.reportBlocker ?? '',
+      };
+    });
+    setTaskDrafts(nextDrafts);
+  }, [selectedReport?.id, selectedCycle?.id]);
+
+  const handleSaveSingleTaskReport = async (taskId: string) => {
+    if (!selectedCycle) return;
+    const draft = taskDrafts[taskId] || { summary: '', blockers: '' };
+    setSavingTaskId(taskId);
+    try {
+      await submitTaskReportEntry({
+        cycleId: selectedCycle.id,
+        taskId,
+        summary: draft.summary.trim() || 'Completed / Reviewed.',
+        blockers: draft.blockers.trim(),
+        deferredTo23rdHour: false,
+      });
+    } finally {
+      setSavingTaskId(null);
+    }
+  };
+
+  const handleSaveAllTaskAndCycleNotes = async () => {
+    if (!selectedCycle) return;
+    for (const t of selectedCycle.tasks) {
+      const draft = taskDrafts[t.id];
+      if (draft && (draft.summary.trim() || draft.blockers.trim())) {
+        await submitTaskReportEntry({
+          cycleId: selectedCycle.id,
+          taskId: t.id,
+          summary: draft.summary.trim(),
+          blockers: draft.blockers.trim(),
+          deferredTo23rdHour: false,
+        });
+      }
+    }
+    await saveCycleReportNotes({
+      cycleId: selectedCycle.id,
+      overallWins: wins,
+      overallBlockers: blockers,
+      nextCycleFocus: nextFocus,
+    });
+  };
 
   const graphStats = useMemo(() => {
     if (!selectedCycle) {
@@ -1436,61 +1497,167 @@ export function AnalyticsPage() {
               </div>
 
               {selectedCycle && (
-                <div className="space-y-4">
-                  <div>
-                    <label className="block text-xs font-medium text-slate-300 mb-1">
-                      Key Wins & Breakthroughs
-                    </label>
-                    <textarea
-                      rows={2}
-                      disabled={Boolean(selectedReport?.locked)}
-                      value={wins}
-                      onChange={(e) => setWins(e.target.value)}
-                      placeholder="What concepts clicked or PRs shipped in this 24h cycle?"
-                      className="w-full rounded-xl bg-black/40 border border-white/10 px-3.5 py-2 text-sm text-white disabled:opacity-60 focus:outline-none focus:border-accent-cyan/50"
-                    />
+                <div className="space-y-5">
+                  {/* Task-by-Task Divided Markdown Entry Cards */}
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-mono uppercase tracking-wider text-accent-cyan">
+                        Task-by-Task Markdown Sections ({selectedCycle.tasks.length} tasks)
+                      </span>
+                      <span className="text-[11px] text-slate-400">
+                        Each task renders as its own ### section in report.md
+                      </span>
+                    </div>
+
+                    {selectedCycle.tasks.length === 0 ? (
+                      <p className="text-xs text-slate-500">
+                        No tasks in this cycle yet.
+                      </p>
+                    ) : (
+                      <div className="space-y-3">
+                        {[...selectedCycle.tasks]
+                          .sort((a, b) => a.priority - b.priority)
+                          .map((task) => {
+                            const draft = taskDrafts[task.id] || {
+                              summary: '',
+                              blockers: '',
+                            };
+                            return (
+                              <div
+                                key={task.id}
+                                className="rounded-2xl bg-white/[0.03] border border-white/10 p-3.5 space-y-2.5"
+                              >
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-white/10 text-accent-cyan">
+                                      P{task.priority}
+                                    </span>
+                                    <span className="text-sm font-bold text-white truncate">
+                                      {task.name}
+                                    </span>
+                                    <span className="text-[10px] px-2 py-0.5 rounded bg-white/5 text-slate-300">
+                                      {task.category}
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center gap-2 shrink-0 text-[11px] font-mono text-slate-400">
+                                    <span>
+                                      {formatSecondsReadable(task.actualSeconds)} /{' '}
+                                      {formatMinutesReadable(task.plannedMinutes)}
+                                    </span>
+                                    {!selectedReport?.locked && (
+                                      <button
+                                        type="button"
+                                        disabled={savingTaskId === task.id}
+                                        onClick={() =>
+                                          void handleSaveSingleTaskReport(task.id)
+                                        }
+                                        className="px-2.5 py-1 rounded-lg bg-accent-cyan/15 hover:bg-accent-cyan/30 border border-accent-cyan/40 text-[11px] font-semibold text-accent-cyan disabled:opacity-50"
+                                      >
+                                        {savingTaskId === task.id
+                                          ? 'Saving...'
+                                          : 'Save Task .md'}
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                  <textarea
+                                    rows={2}
+                                    disabled={Boolean(selectedReport?.locked)}
+                                    value={draft.summary}
+                                    onChange={(e) =>
+                                      setTaskDrafts((prev) => ({
+                                        ...prev,
+                                        [task.id]: {
+                                          ...(prev[task.id] || {
+                                            summary: '',
+                                            blockers: '',
+                                          }),
+                                          summary: e.target.value,
+                                        },
+                                      }))
+                                    }
+                                    placeholder={`Accomplishments / notes for P${task.priority} (${task.name})...`}
+                                    className="w-full rounded-xl bg-black/45 border border-white/10 px-3 py-2 text-xs text-white disabled:opacity-60 focus:outline-none focus:border-accent-cyan/50"
+                                  />
+                                  <input
+                                    type="text"
+                                    disabled={Boolean(selectedReport?.locked)}
+                                    value={draft.blockers}
+                                    onChange={(e) =>
+                                      setTaskDrafts((prev) => ({
+                                        ...prev,
+                                        [task.id]: {
+                                          ...(prev[task.id] || {
+                                            summary: '',
+                                            blockers: '',
+                                          }),
+                                          blockers: e.target.value,
+                                        },
+                                      }))
+                                    }
+                                    placeholder={`Blockers or doubts in ${task.name} (optional)...`}
+                                    className="w-full rounded-xl bg-black/45 border border-white/10 px-3 py-2 text-xs text-white disabled:opacity-60 focus:outline-none focus:border-accent-amber/50"
+                                  />
+                                </div>
+                              </div>
+                            );
+                          })}
+                      </div>
+                    )}
                   </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-300 mb-1">
-                      Blockers & Friction Points
-                    </label>
-                    <textarea
-                      rows={2}
-                      disabled={Boolean(selectedReport?.locked)}
-                      value={blockers}
-                      onChange={(e) => setBlockers(e.target.value)}
-                      placeholder="Where did you get stuck or lose focus?"
-                      className="w-full rounded-xl bg-black/40 border border-white/10 px-3.5 py-2 text-sm text-white disabled:opacity-60 focus:outline-none focus:border-accent-cyan/50"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-300 mb-1">
-                      Next Cycle Focus
-                    </label>
-                    <input
-                      type="text"
-                      disabled={Boolean(selectedReport?.locked)}
-                      value={nextFocus}
-                      onChange={(e) => setNextFocus(e.target.value)}
-                      placeholder="Top priority for the next 24-hour cycle"
-                      className="w-full rounded-xl bg-black/40 border border-white/10 px-3.5 py-2 text-sm text-white disabled:opacity-60 focus:outline-none focus:border-accent-cyan/50"
-                    />
+
+                  {/* Consolidated Overall Cycle Notes */}
+                  <div className="pt-3 border-t border-white/10 space-y-3">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-300 mb-1">
+                        Key Wins &amp; Breakthroughs (Overall Cycle)
+                      </label>
+                      <textarea
+                        rows={2}
+                        disabled={Boolean(selectedReport?.locked)}
+                        value={wins}
+                        onChange={(e) => setWins(e.target.value)}
+                        placeholder="What concepts clicked or PRs shipped in this 24h cycle?"
+                        className="w-full rounded-xl bg-black/40 border border-white/10 px-3.5 py-2 text-sm text-white disabled:opacity-60 focus:outline-none focus:border-accent-cyan/50"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-300 mb-1">
+                        Blockers &amp; Friction Points
+                      </label>
+                      <textarea
+                        rows={2}
+                        disabled={Boolean(selectedReport?.locked)}
+                        value={blockers}
+                        onChange={(e) => setBlockers(e.target.value)}
+                        placeholder="Where did you get stuck or lose focus?"
+                        className="w-full rounded-xl bg-black/40 border border-white/10 px-3.5 py-2 text-sm text-white disabled:opacity-60 focus:outline-none focus:border-accent-cyan/50"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-300 mb-1">
+                        Next Cycle Focus
+                      </label>
+                      <input
+                        type="text"
+                        disabled={Boolean(selectedReport?.locked)}
+                        value={nextFocus}
+                        onChange={(e) => setNextFocus(e.target.value)}
+                        placeholder="Top priority for the next 24-hour cycle"
+                        className="w-full rounded-xl bg-black/40 border border-white/10 px-3.5 py-2 text-sm text-white disabled:opacity-60 focus:outline-none focus:border-accent-cyan/50"
+                      />
+                    </div>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2.5 pt-1">
                     {!selectedReport?.locked && (
                       <MagneticButton
                         variant="primary"
-                        onClick={() =>
-                          void saveCycleReportNotes({
-                            cycleId: selectedCycle.id,
-                            overallWins: wins,
-                            overallBlockers: blockers,
-                            nextCycleFocus: nextFocus,
-                          })
-                        }
+                        onClick={() => void handleSaveAllTaskAndCycleNotes()}
                       >
-                        Save Draft Notes
+                        Save All Tasks &amp; Draft Notes
                       </MagneticButton>
                     )}
 

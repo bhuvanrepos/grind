@@ -71,7 +71,7 @@ function computeTargetMarch31(today: Date): Date {
   return new Date(y, 2, 31);
 }
 
-export function FloatingCalendarPopover() {
+export function FloatingCalendarPopover({ compact = false }: { compact?: boolean }) {
   const {
     user,
     cycles,
@@ -371,19 +371,27 @@ export function FloatingCalendarPopover() {
             setOpen(true);
           }
         }}
-        className={`w-full sm:w-auto justify-center group relative inline-flex items-center gap-2 rounded-full px-3.5 sm:px-4 py-2.5 text-xs sm:text-sm font-semibold border transition-all duration-200 ${
+        className={`${
+          compact ? 'px-2.5 sm:px-3 py-1.5 text-xs' : 'w-full sm:w-auto px-3.5 sm:px-4 py-2.5 text-xs sm:text-sm'
+        } justify-center group relative inline-flex items-center gap-1.5 sm:gap-2 rounded-full font-semibold border transition-all duration-200 whitespace-nowrap shrink-0 ${
           open
             ? 'bg-gradient-to-r from-orange-500/20 via-amber-500/15 to-accent-cyan/15 border-amber-400/60 text-white shadow-[0_0_24px_rgba(245,158,11,0.3)]'
             : 'obsidian-glass-elevated border-white/15 hover:border-amber-400/55 text-slate-200 hover:text-white hover:shadow-[0_0_20px_rgba(245,158,11,0.22)]'
         }`}
       >
-        <CalendarIcon className="w-4 h-4 text-accent-amber group-hover:scale-110 transition-transform shrink-0" />
-        <span className="whitespace-nowrap">{todayShort} → Mar 31</span>
+        <CalendarIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-accent-amber group-hover:scale-110 transition-transform shrink-0" />
+        {!compact && <span className="whitespace-nowrap">{todayShort} → Mar 31</span>}
         <span className="px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/35 text-[10px] font-mono text-amber-200 shrink-0">
           {daysUntilMar31}d
         </span>
-        {nearestImportant ? (
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-accent-crimson/20 border border-accent-crimson/40 text-[10px] font-mono text-red-100 max-w-[130px] truncate">
+        {compact ? (
+          importantCount > 0 && (
+            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-accent-crimson/20 border border-accent-crimson/40 text-[10px] font-mono text-red-200 shrink-0">
+              ★ {nearestImportant ? formatDaysRemainingLabel(nearestImportant.daysLeft) : importantCount}
+            </span>
+          )
+        ) : nearestImportant ? (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-accent-crimson/20 border border-accent-crimson/40 text-[10px] font-mono text-red-100 max-w-[140px] truncate">
             ★ {nearestImportant.entry.title || 'Milestone'} ({formatDaysRemainingLabel(nearestImportant.daysLeft)})
           </span>
         ) : importantCount > 0 ? (

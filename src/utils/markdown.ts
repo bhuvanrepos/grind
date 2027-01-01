@@ -91,30 +91,26 @@ export function compileCycleMarkdownReport(params: {
   lines.push('');
 
   const taskEntries = report?.taskEntries || [];
-  lines.push(`## Task-Level Reflections & Blockers`);
+  const entryMap = new Map(taskEntries.map((e) => [e.taskId, e]));
+  const sortedTasks = [...cycle.tasks].sort((a, b) => a.priority - b.priority);
+
+  lines.push(`## Task-by-Task Execution & Markdown Reflections`);
   lines.push('');
-  if (taskEntries.length === 0) {
-    const tasksWithNotes = cycle.tasks.filter((t) => t.reportNote || t.reportBlocker);
-    if (tasksWithNotes.length === 0) {
-      lines.push(`_No task-specific reflections logged yet._`);
-    } else {
-      for (const t of tasksWithNotes) {
-        lines.push(`### P${t.priority}: ${t.name}`);
-        if (t.reportNote) lines.push(`- **Progress:** ${t.reportNote}`);
-        if (t.reportBlocker) lines.push(`- **Blockers:** ${t.reportBlocker}`);
-        lines.push('');
-      }
-    }
+  if (sortedTasks.length === 0) {
+    lines.push(`_No tasks queued in this cycle._`);
   } else {
-    for (const entry of taskEntries) {
-      lines.push(`### ${entry.taskName} (${entry.category})`);
+    for (const task of sortedTasks) {
+      const entry = entryMap.get(task.id);
+      const summary = (entry?.summary ?? task.reportNote ?? '').trim();
+      const blockers = (entry?.blockers ?? task.reportBlocker ?? '').trim();
+      lines.push(`### P${task.priority}. ${task.name} (${task.category})`);
       lines.push(
-        `- **Logged:** ${formatSecondsReadable(entry.actualSeconds)} / Planned ${formatMinutesReadable(
-          entry.plannedMinutes
-        )}`
+        `- **Status:** \`${task.status}\` • **Logged:** ${formatSecondsReadable(
+          task.actualSeconds
+        )} / Planned ${formatMinutesReadable(task.plannedMinutes)}`
       );
-      if (entry.summary) lines.push(`- **Progress:** ${entry.summary}`);
-      if (entry.blockers) lines.push(`- **Blockers:** ${entry.blockers}`);
+      lines.push(`- **Task Notes / Accomplished:** ${summary || '_Not logged yet_'}`);
+      lines.push(`- **Task Blockers / Weak Areas:** ${blockers || 'None'}`);
       lines.push('');
     }
   }

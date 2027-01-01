@@ -5,7 +5,9 @@ import {
   CheckCircle2,
   ChevronDown,
   Clock,
+  Download,
   Edit3,
+  ExternalLink,
   Flame,
   GripVertical,
   Pause,
@@ -16,9 +18,18 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
+  X,
   Zap,
 } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
+import { useToast } from '../contexts/ToastContext';
+import {
+  buildGeminiPrefillUrl,
+  buildGeminiReadyPrompt,
+  copyMarkdownToClipboard,
+  downloadMarkdownFile,
+} from '../services/geminiExport';
+import { compileCycleMarkdownReport } from '../utils/markdown';
 import type { CycleTask, TaskCategory } from '../types/models';
 import { NeonAuroraTimerClock } from '../components/ui/NeonAuroraTimerClock';
 import { FloatingCalendarPopover } from '../components/ui/FloatingCalendarPopover';
@@ -60,7 +71,10 @@ export function CommandCenterPage() {
     activeCycle,
     cycles,
     sessions,
+    reports,
+    settings,
     templates,
+    setActivePage,
     startNewCycle,
     applyTemplateToActiveCycle,
     addTaskToActiveCycle,
@@ -73,6 +87,9 @@ export function CommandCenterPage() {
     completeTask,
     triggerEmergencyStop,
   } = useApp();
+  const { pushToast } = useToast();
+
+  const [dismissedPrevGeminiDock, setDismissedPrevGeminiDock] = useState(false);
 
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>(
     templates[0]?.id || ''
@@ -101,6 +118,32 @@ export function CommandCenterPage() {
       ) || null,
     [cycles]
   );
+
+  const lastFinishedReport = useMemo(() => {
+    if (!lastFinishedCycle) return null;
+    const found = reports.find((r) => r.cycleId === lastFinishedCycle.id);
+    if (found) return found;
+    return {
+      id: lastFinishedCycle.id,
+      uid: lastFinishedCycle.uid,
+      cycleId: lastFinishedCycle.id,
+      cycleLabel: lastFinishedCycle.label,
+      cycleStartedAtMs: lastFinishedCycle.startedAtMs,
+      cycleEndsAtMs: lastFinishedCycle.endsAtMs,
+      cycleStatus: lastFinishedCycle.status,
+      taskEntries: [],
+      overallWins: '',
+      overallBlockers: '',
+      nextCycleFocus: '',
+      markdownContent: compileCycleMarkdownReport({
+        cycle: lastFinishedCycle,
+        sessions,
+      }),
+      locked: true,
+      exportedToGemini: false,
+      updatedAtMs: lastFinishedCycle.updatedAtMs,
+    };
+  }, [lastFinishedCycle, reports, sessions]);
 
   const hasPreviousCycle = useMemo(
     () => cycles.some((c) => c.id !== activeCycle?.id),
@@ -422,7 +465,95 @@ export function CommandCenterPage() {
 
       {/* Standby Welcome State (User-controlled Start after 24h completion or Emergency Stop) */}
       {!activeCycle ? (
-        <TiltCard className="p-8 sm:p-11 text-center spotlight-amber">
+        <div className="space-y-4">
+          {/* Floating Hover Prompt to Submit Previous 24h Markdown to Gemini Before Starting Next Cycle */}
+          <AnimatePresence>
+            {lastFinishedCycle && lastFinishedReport && !dismissedPrevGeminiDock && (
+              <motion.div
+                initial={{ opacity: 0, y: -14, scale: 0.98 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -10, scale: 0.97 }}
+                whileHover={{ y: -2 }}
+                transition={{ type: 'spring', stiffness: 320, damping: 24 }}
+                className="obsidian-glass-elevated specular-border rounded-2xl p-4 sm:p-5 border border-accent-emerald/45 shadow-[0_14px_40px_rgba(0,0,0,0.65),0_0_24px_rgba(16,185,129,0.2)] flex flex-col lg:flex-row lg:items-center justify-between gap-3.5"
+              >
+                <div className="flex items-start gap-3 min-w-0">
+                  <div className="w-10 h-10 rounded-xl bg-accent-emerald/20 border border-accent-emerald/45 flex items-center justify-center shrink-0">
+                    <Sparkles className="w-5 h-5 text-accent-emerald" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-xs sm:text-sm font-bold text-white flex flex-wrap items-center gap-2">
+                      <span>Previous 24h Cycle Report Ready for Gemini</span>
+                      <span className="px-2 py-0.5 rounded-full bg-accent-emerald/15 border border-accent-emerald/35 text-[10px] font-mono text-accent-emerald">
+                        {lastFinishedCycle.label}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-300 mt-1 leading-relaxed">
+                      Click <strong className="text-white">Copy .md &amp; Open Gemini</strong> below to copy your full task-by-task Markdown report and launch Gemini Chat so you can paste (`Ctrl+V`) before starting your new 24h cycle.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <MagneticButton
+                    variant="emerald"
+                    className="rounded-full text-xs px-4 py-2"
+                    onClick={async () => {
+                      const readyPrompt = buildGeminiReadyPrompt(lastFinishedReport);
+                      await copyMarkdownToClipboard(readyPrompt);
+                      window.open(
+                        buildGeminiPrefillUrl(
+                          settings.geminiChatUrl || 'https://gemini.google.com/app',
+                          readyPrompt
+                        ),
+                        '_blank',
+                        'noopener,noreferrer'
+                      );
+                      pushToast({
+                        type: 'success',
+                        title: 'Previous Day .md Copied & Gemini Opened!',
+                        description:
+                          'Press Ctrl+V (or Paste) inside the Gemini chat box to submit your report.',
+                      });
+                    }}
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    Copy .md &amp; Open Gemini
+                  </MagneticButton>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      downloadMarkdownFile(
+                        `cycle-report-${lastFinishedCycle.dateKey}.md`,
+                        lastFinishedReport.markdownContent
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full bg-white/10 hover:bg-white/15 text-xs font-medium text-white"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    .md
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActivePage('analytics')}
+                    className="inline-flex items-center gap-1 px-3 py-2 rounded-full bg-white/5 hover:bg-white/10 text-xs font-medium text-slate-300"
+                  >
+                    Reports
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDismissedPrevGeminiDock(true)}
+                    aria-label="Dismiss Gemini export prompt"
+                    className="p-1.5 text-slate-400 hover:text-white"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          <TiltCard className="p-8 sm:p-11 text-center spotlight-amber">
           <div className="max-w-2xl mx-auto">
             {lastFinishedCycle && (
               <div className="mb-6 inline-flex flex-wrap items-center justify-center gap-2 px-4 py-2 rounded-full bg-black/50 border border-white/15 text-xs shadow-lg">
@@ -519,7 +650,8 @@ export function CommandCenterPage() {
               )}
             </div>
           </div>
-        </TiltCard>
+          </TiltCard>
+        </div>
       ) : (
         <>
           {/* 3-Card Spatial Spotlight Bento Row (Adapted directly from Reference Images 1 & 2) */}
