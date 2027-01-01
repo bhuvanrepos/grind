@@ -16,10 +16,12 @@ import { db, DEFAULT_ADMIN_WORKSPACE_ID, getEnvWhitelist } from '../lib/firebase
 import type {
   Cycle,
   CycleReport,
+  ImportantDateEntry,
   MotivationMediaItem,
   SessionLog,
   StudyAsset,
   TaskTemplate,
+  UniversalVaultLink,
   UserSettings,
   VaultLink,
 } from '../types/models';
@@ -395,4 +397,58 @@ export async function removeMotivationMedia(
 ): Promise<void> {
   if (!db) return;
   await deleteDoc(workspaceDoc(workspaceId, 'motivationMedia', mediaId));
+}
+
+// =========================================================================
+// Shared Universal Vault & Universal Important Dates (accessible to all 7 accounts)
+// =========================================================================
+
+export function subscribeUniversalVault(
+  onData: (links: UniversalVaultLink[]) => void
+): Unsubscribe {
+  if (!db) return () => {};
+  const q = query(collection(db, 'universalVault'), orderBy('dateAddedMs', 'desc'));
+  return onSnapshot(q, (snap) => {
+    onData(snap.docs.map((d) => d.data() as UniversalVaultLink));
+  });
+}
+
+export async function upsertUniversalVaultLink(
+  link: UniversalVaultLink
+): Promise<void> {
+  if (!db) return;
+  await setDoc(
+    doc(db, 'universalVault', link.id),
+    stripUndefinedDeep(link),
+    { merge: true }
+  );
+}
+
+export async function removeUniversalVaultLink(linkId: string): Promise<void> {
+  if (!db) return;
+  await deleteDoc(doc(db, 'universalVault', linkId));
+}
+
+export function subscribeUniversalDates(
+  onData: (items: ImportantDateEntry[]) => void
+): Unsubscribe {
+  if (!db) return () => {};
+  const q = query(collection(db, 'universalDates'), orderBy('updatedAtMs', 'desc'));
+  return onSnapshot(q, (snap) => {
+    onData(snap.docs.map((d) => d.data() as ImportantDateEntry));
+  });
+}
+
+export async function upsertUniversalDate(entry: ImportantDateEntry): Promise<void> {
+  if (!db || !entry.id) return;
+  await setDoc(
+    doc(db, 'universalDates', entry.id),
+    stripUndefinedDeep({ ...entry, scope: 'universal' }),
+    { merge: true }
+  );
+}
+
+export async function removeUniversalDate(dateEntryId: string): Promise<void> {
+  if (!db) return;
+  await deleteDoc(doc(db, 'universalDates', dateEntryId));
 }

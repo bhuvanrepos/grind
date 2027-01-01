@@ -11,6 +11,7 @@ import {
   Pause,
   Play,
   Plus,
+  PlusCircle,
   RotateCcw,
   ShieldCheck,
   Sparkles,
@@ -22,15 +23,18 @@ import type { CycleTask, TaskCategory } from '../types/models';
 import { NeonAuroraTimerClock } from '../components/ui/NeonAuroraTimerClock';
 import { FloatingCalendarPopover } from '../components/ui/FloatingCalendarPopover';
 import { ObsidianDropdown } from '../components/ui/ObsidianDropdown';
+import { DurationTimerPicker } from '../components/ui/DurationTimerPicker';
 import { TiltCard } from '../components/ui/TiltCard';
 import { MagneticButton } from '../components/ui/MagneticButton';
 import { ModalDrawer } from '../components/ui/ModalDrawer';
 import {
+  formatCompactTimerSpan,
   formatDateTimeReadable,
   formatDurationHMS,
   formatMinutesReadable,
   formatSecondsReadable,
   formatTimestampShort,
+  getTaskTargetSeconds,
   TWENTY_FOUR_HOURS_MS,
 } from '../utils/time';
 
@@ -61,6 +65,7 @@ export function CommandCenterPage() {
     applyTemplateToActiveCycle,
     addTaskToActiveCycle,
     updateActiveCycleTask,
+    addExtraTimeToTask,
     deleteActiveCycleTask,
     reorderActiveCycleTasks,
     startOrResumeTask,
@@ -80,8 +85,10 @@ export function CommandCenterPage() {
   const [taskName, setTaskName] = useState('');
   const [taskDesc, setTaskDesc] = useState('');
   const [taskCat, setTaskCat] = useState<TaskCategory>('GATE');
-  const [taskHours, setTaskHours] = useState(1);
-  const [taskMins, setTaskMins] = useState(0);
+  const [taskPlannedSeconds, setTaskPlannedSeconds] = useState(3600);
+
+  const [extraTimeTask, setExtraTimeTask] = useState<CycleTask | null>(null);
+  const [extraSeconds, setExtraSeconds] = useState(900);
 
   const [emergencyOpen, setEmergencyOpen] = useState(false);
   const [emergencyMode, setEmergencyMode] = useState<string>('');
@@ -213,8 +220,7 @@ export function CommandCenterPage() {
     setTaskName('');
     setTaskDesc('');
     setTaskCat('GATE');
-    setTaskHours(1);
-    setTaskMins(0);
+    setTaskPlannedSeconds(3600);
     setTaskModalOpen(true);
   };
 
@@ -223,21 +229,22 @@ export function CommandCenterPage() {
     setTaskName(task.name);
     setTaskDesc(task.description || '');
     setTaskCat(task.category);
-    setTaskHours(Math.floor(task.plannedMinutes / 60));
-    setTaskMins(task.plannedMinutes % 60);
+    setTaskPlannedSeconds(getTaskTargetSeconds(task));
     setTaskModalOpen(true);
   };
 
   const handleSaveTask = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!taskName.trim()) return;
-    const totalMinutes = Math.max(5, Number(taskHours) * 60 + Number(taskMins));
+    const safeSecs = Math.max(10, Math.round(taskPlannedSeconds));
+    const totalMinutes = Math.max(1, Math.round(safeSecs / 60));
     if (editingTask) {
       await updateActiveCycleTask(editingTask.id, {
         name: taskName.trim(),
         description: taskDesc.trim(),
         category: taskCat,
         plannedMinutes: totalMinutes,
+        plannedSeconds: safeSecs,
       });
     } else {
       await addTaskToActiveCycle({
@@ -245,9 +252,17 @@ export function CommandCenterPage() {
         description: taskDesc.trim(),
         category: taskCat,
         plannedMinutes: totalMinutes,
+        plannedSeconds: safeSecs,
       });
     }
     setTaskModalOpen(false);
+  };
+
+  const handleAddExtraTimeSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!extraTimeTask || extraSeconds < 10) return;
+    await addExtraTimeToTask(extraTimeTask.id, extraSeconds);
+    setExtraTimeTask(null);
   };
 
   const handleEmergencySubmit = async (e: React.FormEvent) => {
@@ -304,14 +319,16 @@ export function CommandCenterPage() {
           </div>
         )}
 
-        {/* Right Action Pills */}
-        <div className="flex flex-wrap items-center gap-2.5">
-          <FloatingCalendarPopover />
+        {/* Right Action Pills — Clean Responsive Layout Across Mobile & Desktop */}
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 sm:gap-2.5 w-full xl:w-auto">
+          <div className="col-span-2 sm:col-span-1">
+            <FloatingCalendarPopover />
+          </div>
 
           {activeCycle && (
             <MagneticButton
               variant="cyan"
-              className="rounded-full px-5"
+              className="rounded-full px-4 sm:px-5 w-full sm:w-auto justify-center"
               onClick={openAddModal}
             >
               <Plus className="w-4 h-4 transition-transform duration-200 group-hover:rotate-90" />
@@ -324,12 +341,12 @@ export function CommandCenterPage() {
               ref={templateBtnRef}
               type="button"
               onClick={() => setTemplateMenuOpen((o) => !o)}
-              className="obsidian-glass-elevated hover:border-accent-amber/50 hover:shadow-[0_0_20px_rgba(245,158,11,0.2)] rounded-full px-4 py-2.5 text-xs sm:text-sm font-semibold text-white flex items-center gap-2 transition-all"
+              className="w-full sm:w-auto justify-center obsidian-glass-elevated hover:border-accent-amber/50 hover:shadow-[0_0_20px_rgba(245,158,11,0.2)] rounded-full px-3.5 sm:px-4 py-2.5 text-xs sm:text-sm font-semibold text-white flex items-center gap-1.5 sm:gap-2 transition-all"
             >
-              <Zap className="w-4 h-4 text-accent-amber" />
-              <span>Customize / Templates</span>
+              <Zap className="w-4 h-4 text-accent-amber shrink-0" />
+              <span className="truncate">Templates</span>
               <ChevronDown
-                className={`w-4 h-4 text-slate-400 transition-transform duration-200 ${
+                className={`w-4 h-4 text-slate-400 transition-transform duration-200 shrink-0 ${
                   templateMenuOpen ? 'rotate-180 text-accent-amber' : ''
                 }`}
               />
@@ -393,7 +410,7 @@ export function CommandCenterPage() {
           {activeCycle && (
             <MagneticButton
               variant="crimson"
-              className="rounded-full"
+              className="rounded-full col-span-2 sm:col-span-1 w-full sm:w-auto justify-center"
               onClick={() => setEmergencyOpen(true)}
             >
               <AlertOctagon className="w-4 h-4" />
@@ -675,12 +692,16 @@ export function CommandCenterPage() {
               >
                 {sortedTasks.map((task) => {
                   const isRunning = task.status === 'ACTIVE' && task.startedAtMs;
-                  const liveSeconds =
+                  const plannedSeconds = getTaskTargetSeconds(task);
+                  const rawLive =
                     task.actualSeconds +
                     (isRunning && task.startedAtMs
                       ? Math.max(0, Math.floor((nowMs - task.startedAtMs) / 1000))
                       : 0);
-                  const plannedSeconds = task.plannedMinutes * 60;
+                  const liveSeconds =
+                    plannedSeconds > 0 ? Math.min(plannedSeconds, rawLive) : rawLive;
+                  const targetReached =
+                    plannedSeconds > 0 && liveSeconds >= plannedSeconds;
                   const taskPct =
                     plannedSeconds > 0
                       ? Math.min(100, Math.round((liveSeconds / plannedSeconds) * 100))
@@ -722,12 +743,16 @@ export function CommandCenterPage() {
                                     ? 'bg-accent-cyan/20 text-accent-cyan'
                                     : task.status === 'COMPLETED'
                                       ? 'bg-accent-emerald/20 text-accent-emerald'
-                                      : task.status === 'PAUSED'
-                                        ? 'bg-accent-amber/15 text-accent-amber'
-                                        : 'bg-white/5 text-slate-400'
+                                      : targetReached
+                                        ? 'bg-amber-500/25 border border-amber-400/50 text-amber-200'
+                                        : task.status === 'PAUSED'
+                                          ? 'bg-accent-amber/15 text-accent-amber'
+                                          : 'bg-white/5 text-slate-400'
                                 }`}
                               >
-                                {task.status}
+                                {targetReached && task.status !== 'COMPLETED'
+                                  ? 'TARGET REACHED • PAUSED'
+                                  : task.status}
                               </span>
                             </div>
 
@@ -763,7 +788,7 @@ export function CommandCenterPage() {
                         <div className="flex flex-wrap items-center justify-between lg:justify-end gap-3 shrink-0 pt-2 lg:pt-0 border-t lg:border-t-0 border-white/10">
                           <div className="text-left lg:text-right mr-1">
                             <div
-                              className={`font-mono text-lg font-bold ${
+                              className={`font-mono text-lg font-bold tabular-nums ${
                                 isRunning ? 'text-accent-cyan' : 'text-white'
                               }`}
                             >
@@ -771,11 +796,24 @@ export function CommandCenterPage() {
                             </div>
                             <div className="text-[11px] text-slate-400 flex items-center lg:justify-end gap-1">
                               <Clock className="w-3 h-3" />
-                              Plan: {formatMinutesReadable(task.plannedMinutes)}
+                              Plan: {formatCompactTimerSpan(plannedSeconds)}
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setExtraSeconds(900);
+                                setExtraTimeTask(task);
+                              }}
+                              title="Add extra planned timer to this task"
+                              className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-semibold rounded-full bg-white/[0.06] hover:bg-accent-amber/20 border border-white/15 hover:border-accent-amber/60 text-amber-200 transition-colors"
+                            >
+                              <PlusCircle className="w-3.5 h-3.5" />
+                              <span>+ Extra</span>
+                            </button>
+
                             {task.status === 'COMPLETED' ? (
                               <MagneticButton
                                 variant="cyan"
@@ -795,6 +833,18 @@ export function CommandCenterPage() {
                                   >
                                     <Pause className="w-3.5 h-3.5" />
                                     Pause
+                                  </MagneticButton>
+                                ) : targetReached ? (
+                                  <MagneticButton
+                                    variant="amber"
+                                    className="px-3.5 py-2 text-xs rounded-full"
+                                    onClick={() => {
+                                      setExtraSeconds(900);
+                                      setExtraTimeTask(task);
+                                    }}
+                                  >
+                                    <PlusCircle className="w-3.5 h-3.5" />
+                                    Add Extra Time
                                   </MagneticButton>
                                 ) : (
                                   <MagneticButton
@@ -994,91 +1044,12 @@ export function CommandCenterPage() {
             </div>
           </div>
 
-          {/* Quick Duration Presets + Hours (h) & Minutes (m) Steppers */}
-          <div className="rounded-2xl bg-white/[0.03] border border-white/10 p-4 space-y-3.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-                Planned Span
-              </span>
-              <span className="px-2.5 py-1 rounded-full bg-accent-cyan/15 border border-accent-cyan/35 text-[11px] font-mono text-accent-cyan">
-                {formatMinutesReadable(Number(taskHours) * 60 + Number(taskMins))} (
-                {Number(taskHours) * 60 + Number(taskMins)} mins)
-              </span>
-            </div>
-
-            <div className="flex flex-wrap gap-1.5">
-              {[
-                { label: '30m', h: 0, m: 30 },
-                { label: '1h', h: 1, m: 0 },
-                { label: '1h 30m', h: 1, m: 30 },
-                { label: '2h', h: 2, m: 0 },
-                { label: '4h', h: 4, m: 0 },
-              ].map((preset) => {
-                const active =
-                  Number(taskHours) === preset.h && Number(taskMins) === preset.m;
-                return (
-                  <button
-                    key={preset.label}
-                    type="button"
-                    onClick={() => {
-                      setTaskHours(preset.h);
-                      setTaskMins(preset.m);
-                    }}
-                    className={`px-3 py-1 rounded-full text-xs font-mono border transition-colors ${
-                      active
-                        ? 'bg-accent-amber/25 border-accent-amber/60 text-amber-200'
-                        : 'bg-black/40 border-white/10 text-slate-400 hover:text-white hover:border-white/25'
-                    }`}
-                  >
-                    {preset.label}
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div className="rounded-xl bg-black/45 border border-white/10 p-2.5 flex items-center justify-between">
-                <div>
-                  <div className="text-[11px] font-medium text-slate-400">
-                    Hours (h)
-                  </div>
-                  <input
-                    type="number"
-                    min={0}
-                    max={20}
-                    value={taskHours}
-                    onChange={(e) => setTaskHours(Math.max(0, Number(e.target.value)))}
-                    className="w-16 bg-transparent font-mono text-lg font-bold text-white focus:outline-none"
-                  />
-                </div>
-                <span className="font-mono text-xs text-slate-500 px-2 py-1 rounded bg-white/5">
-                  hrs
-                </span>
-              </div>
-
-              <div className="rounded-xl bg-black/45 border border-white/10 p-2.5 flex items-center justify-between">
-                <div>
-                  <div className="text-[11px] font-medium text-slate-400">
-                    Minutes (m)
-                  </div>
-                  <input
-                    type="number"
-                    min={0}
-                    max={55}
-                    step={5}
-                    value={taskMins}
-                    onChange={(e) =>
-                      setTaskMins(Math.max(0, Math.min(55, Number(e.target.value))))
-                    }
-                    className="w-16 bg-transparent font-mono text-lg font-bold text-white focus:outline-none"
-                  />
-                </div>
-                <span className="font-mono text-xs text-slate-500 px-2 py-1 rounded bg-white/5">
-                  min
-                </span>
-              </div>
-            </div>
-          </div>
+          {/* Interactive 24h Timer Duration Picker (Scroll / Dropdown / 2h34m56s Manual) */}
+          <DurationTimerPicker
+            label="Planned Span (Scroll Numbers, Pick Dropdown, or Type e.g. 2h34m56s)"
+            valueSeconds={taskPlannedSeconds}
+            onChange={setTaskPlannedSeconds}
+          />
 
           <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-white/10">
             <MagneticButton
@@ -1095,6 +1066,47 @@ export function CommandCenterPage() {
             >
               <Sparkles className="w-4 h-4" />
               {editingTask ? 'Save Changes' : 'Add to Queue'}
+            </MagneticButton>
+          </div>
+        </form>
+      </ModalDrawer>
+
+      {/* Add Extra Time Modal for a Specific Task */}
+      <ModalDrawer
+        open={Boolean(extraTimeTask)}
+        onClose={() => setExtraTimeTask(null)}
+        title="Add Extra Timer to Task"
+        subtitle={
+          extraTimeTask
+            ? `${extraTimeTask.name} • Current Target: ${formatCompactTimerSpan(
+                getTaskTargetSeconds(extraTimeTask)
+              )}`
+            : undefined
+        }
+        icon={<PlusCircle className="w-5 h-5 text-accent-amber" />}
+        maxWidthClass="max-w-lg"
+      >
+        <form onSubmit={(e) => void handleAddExtraTimeSubmit(e)} className="space-y-4">
+          <div className="rounded-xl bg-amber-500/10 border border-amber-400/35 p-3 text-xs text-amber-100 leading-relaxed">
+            Your task timer stops automatically at its planned target so no unwanted overtime is counted. Add extra time below if you want to extend this task.
+          </div>
+          <DurationTimerPicker
+            compact
+            label="Extra Time to Add"
+            valueSeconds={extraSeconds}
+            onChange={setExtraSeconds}
+          />
+          <div className="flex justify-end gap-2 pt-2 border-t border-white/10">
+            <MagneticButton
+              variant="ghost"
+              className="rounded-full"
+              onClick={() => setExtraTimeTask(null)}
+            >
+              Cancel
+            </MagneticButton>
+            <MagneticButton type="submit" variant="amber" className="rounded-full px-6">
+              <PlusCircle className="w-4 h-4" />
+              Add +{formatCompactTimerSpan(extraSeconds)}
             </MagneticButton>
           </div>
         </form>

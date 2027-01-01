@@ -1,10 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
+  AlertTriangle,
   BarChart3,
   Bookmark,
   ChevronDown,
+  Clock,
   Command,
+  Copy,
   Download,
   ExternalLink,
   Headphones,
@@ -17,13 +20,25 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
+import { useToast } from '../../contexts/ToastContext';
 import type { PageId } from '../../types/models';
-import { downloadMarkdownFile } from '../../services/geminiExport';
+import {
+  buildGeminiPrefillUrl,
+  buildGeminiReadyPrompt,
+  copyMarkdownToClipboard,
+  downloadMarkdownFile,
+} from '../../services/geminiExport';
 import { ModalDrawer } from '../ui/ModalDrawer';
 import { MagneticButton } from '../ui/MagneticButton';
 import { FloatingCalendarPopover } from '../ui/FloatingCalendarPopover';
 import { ObsidianDropdown } from '../ui/ObsidianDropdown';
-import { formatDurationHMS, formatSecondsReadable } from '../../utils/time';
+import {
+  formatCompactTimerSpan,
+  formatDurationHMS,
+  formatSecondsReadable,
+  getTaskTargetSeconds,
+  toTimeInputValue,
+} from '../../utils/time';
 
 const NAV_ITEMS: Array<{
   id: PageId;
@@ -91,9 +106,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     completionPrompt,
     dismissCompletionPrompt,
     submitTaskReportEntry,
+    addManualSessionEntry,
     pendingExportBannerReport,
     dismissExportBanner,
   } = useApp();
+  const { pushToast } = useToast();
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [hoveredRailId, setHoveredRailId] = useState<string | null>(null);
   const [hoveredTopId, setHoveredTopId] = useState<string | null>(null);
@@ -101,9 +118,45 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const [taskSummary, setTaskSummary] = useState('');
   const [taskBlocker, setTaskBlocker] = useState('');
+  const [includeManualLog, setIncludeManualLog] = useState(false);
+  const [manualStartInput, setManualStartInput] = useState(() =>
+    toTimeInputValue(Date.now() - 30 * 60 * 1000)
+  );
+  const [manualEndInput, setManualEndInput] = useState(() =>
+    toTimeInputValue(Date.now())
+  );
+  const [manualReason, setManualReason] = useState('');
+  const [geminiPreviewOpen, setGeminiPreviewOpen] = useState(false);
+
+  React.useEffect(() => {
+    if (!completionPrompt) return;
+    setIncludeManualLog(false);
+    setManualStartInput(toTimeInputValue(Date.now() - 25 * 60 * 1000));
+    setManualEndInput(toTimeInputValue(Date.now()));
+    setManualReason('');
+  }, [completionPrompt]);
 
   const handlePromptSubmit = async (deferred: boolean) => {
     if (!completionPrompt) return;
+    if (includeManualLog) {
+      const startMs = new Date(manualStartInput).getTime();
+      const endMs = new Date(manualEndInput).getTime();
+      if (!manualReason.trim() || !Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) {
+        pushToast({
+          type: 'error',
+          title: 'Invalid Manual Session Details',
+          description: 'Enter a valid start/end time and reason for the manual log.',
+        });
+        return;
+      }
+      await addManualSessionEntry({
+        cycleId: completionPrompt.cycleId,
+        taskId: completionPrompt.task.id,
+        startTimeMs: startMs,
+        endTimeMs: endMs,
+        reason: manualReason.trim(),
+      });
+    }
     await submitTaskReportEntry({
       cycleId: completionPrompt.cycleId,
       taskId: completionPrompt.task.id,
@@ -115,6 +168,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     });
     setTaskSummary('');
     setTaskBlocker('');
+    setIncludeManualLog(false);
+    setManualReason('');
   };
 
   const hasCustomGate = Boolean(
@@ -135,7 +190,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, [activeCycle, nowMs]);
 
   return (
-    <div className="relative z-10 min-h-screen flex flex-col items-center px-2 sm:px-5 lg:px-8 py-3 sm:py-6 pb-24 md:pb-8">
+    <div className="relative z-10 min-h-[100dvh] flex flex-col items-center px-2 sm:px-5 lg:px-8 py-2.5 sm:py-6 pb-[calc(5.8rem+env(safe-area-inset-bottom))] md:pb-8">
       <div className="w-full max-w-[1440px] flex items-start gap-4 lg:gap-5">
         {/* Desktop Floating Vertical Spatial Rail (adapted from Reference Image 2) */}
         <aside
@@ -261,7 +316,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         {/* Spatial Floating Obsidian Glass Window (adapted from Reference Images 1 & 2) */}
         <div className="flex-1 min-w-0 spatial-window specular-border rounded-[24px] sm:rounded-[30px] overflow-hidden">
           {/* Top Spatial Navigation Bar */}
-          <header className="relative z-30 flex items-center justify-between gap-3 px-4 sm:px-6 h-16 border-b border-white/[0.07] bg-black/20">
+          <header className="relative z-30 flex items-center justify-between gap-2 sm:gap-3 px-3.5 sm:px-6 h-14 sm:h-16 border-b border-white/[0.07] bg-black/20">
             {/* Left Emblem + Single-Line Horizontal Nav Tabs */}
             <div className="flex items-center gap-4 lg:gap-6 min-w-0">
               <button
@@ -478,7 +533,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     Formatted Markdown has been copied to clipboard and locked for archival.
                   </p>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
                   <button
                     type="button"
                     onClick={() =>
@@ -492,15 +547,37 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     <Download className="w-3.5 h-3.5" />
                     Download .md
                   </button>
-                  <a
-                    href={settings.geminiChatUrl || 'https://gemini.google.com/app'}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-accent-emerald/20 hover:bg-accent-emerald/30 border border-accent-emerald/40 text-xs font-semibold text-accent-emerald"
+                  <button
+                    type="button"
+                    onClick={() => setGeminiPreviewOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-medium text-slate-200"
                   >
-                    Open Gemini Chat
+                    Preview .md
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const promptText = buildGeminiReadyPrompt(
+                        pendingExportBannerReport
+                      );
+                      await copyMarkdownToClipboard(promptText);
+                      const targetUrl = buildGeminiPrefillUrl(
+                        settings.geminiChatUrl || 'https://gemini.google.com/app',
+                        promptText
+                      );
+                      window.open(targetUrl, '_blank', 'noopener,noreferrer');
+                      pushToast({
+                        type: 'success',
+                        title: 'Full .md Report Copied & Ready!',
+                        description:
+                          'Press Ctrl+V (or Paste) inside Gemini Chat to drop the complete Markdown report immediately.',
+                      });
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-accent-emerald/25 hover:bg-accent-emerald/35 border border-accent-emerald/50 text-xs font-semibold text-accent-emerald"
+                  >
+                    Copy .md &amp; Open Gemini
                     <ExternalLink className="w-3.5 h-3.5" />
-                  </a>
+                  </button>
                   <button
                     type="button"
                     onClick={dismissExportBanner}
@@ -531,8 +608,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       </div>
 
-      {/* Mobile Floating Bottom Navigation Bar (<768px) */}
-      <nav className="md:hidden fixed bottom-3 inset-x-3 z-40 obsidian-glass-elevated specular-border rounded-2xl px-1 py-1.5 flex items-center justify-around shadow-2xl">
+      {/* Mobile Floating Bottom Navigation Bar (<768px — Chrome, Edge & Safari Safe-Area Polished) */}
+      <nav
+        aria-label="Mobile Navigation"
+        style={{ bottom: 'max(0.6rem, env(safe-area-inset-bottom))' }}
+        className="md:hidden fixed inset-x-2.5 z-40 obsidian-glass-elevated specular-border rounded-2xl px-1 py-1.5 flex items-center justify-between shadow-2xl"
+      >
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
           const active = activePage === item.id;
@@ -541,12 +622,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               key={item.id}
               type="button"
               onClick={() => setActivePage(item.id)}
-              className={`relative flex flex-col items-center gap-0.5 px-2.5 py-1.5 rounded-xl transition-colors ${
-                active ? 'text-accent-amber' : 'text-slate-400'
+              className={`relative flex-1 min-w-0 flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl transition-all ${
+                active
+                  ? 'text-accent-amber bg-white/[0.06] scale-[1.03]'
+                  : 'text-slate-400 hover:text-slate-200'
               }`}
             >
-              <Icon className="w-4 h-4" />
-              <span className="text-[10px] font-medium">{item.shortLabel}</span>
+              <Icon className="w-4 h-4 shrink-0" />
+              <span className="text-[10px] font-medium truncate max-w-full px-0.5">
+                {item.shortLabel}
+              </span>
               {active && (
                 <motion.div
                   layoutId="mobile-nav-dot"
@@ -558,7 +643,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         })}
       </nav>
 
-      {/* Post-Task Completion Flexible Reporting Modal */}
+      {/* Post-Task Completion Flexible Reporting Modal (with Incomplete-Timer Alert & Manual Exception) */}
       <ModalDrawer
         open={Boolean(completionPrompt)}
         onClose={dismissCompletionPrompt}
@@ -567,55 +652,194 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           completionPrompt
             ? `${completionPrompt.task.name} • Logged ${formatSecondsReadable(
                 completionPrompt.task.actualSeconds
+              )} / Plan ${formatCompactTimerSpan(
+                getTaskTargetSeconds(completionPrompt.task)
               )}`
             : undefined
         }
       >
-        <div className="space-y-4">
-          <p className="text-xs text-slate-300 leading-relaxed">
-            Log notes and blockers for this task right now, or defer it to your 23rd-hour consolidated cycle report. Reports remain editable until the 24-hour cycle completes.
-          </p>
-          <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1.5">
-              What did you accomplish?
-            </label>
-            <textarea
-              rows={3}
-              value={taskSummary}
-              onChange={(e) => setTaskSummary(e.target.value)}
-              placeholder="e.g., Solved 28 GATE Discrete Math PYQs, traced Dijkstra & Kruskal edge cases..."
-              className="w-full rounded-xl bg-black/40 border border-white/10 px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-accent-cyan/50"
-            />
+        {completionPrompt && (
+          <div className="space-y-4">
+            {completionPrompt.task.actualSeconds <
+              getTaskTargetSeconds(completionPrompt.task) && (
+              <div className="rounded-2xl bg-amber-500/15 border border-amber-400/45 p-3.5 flex items-start gap-2.5 text-xs text-amber-100 leading-relaxed">
+                <AlertTriangle className="w-4 h-4 text-accent-amber shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-bold text-amber-200">
+                    Timer Not Fully Completed
+                  </div>
+                  <p className="mt-0.5 text-amber-100/90">
+                    You completed this task with{' '}
+                    <strong className="font-mono">
+                      {formatSecondsReadable(
+                        getTaskTargetSeconds(completionPrompt.task) -
+                          completionPrompt.task.actualSeconds
+                      )}
+                    </strong>{' '}
+                    remaining on its planned timer. If you worked without the timer running, log a manual session exception below.
+                  </p>
+                </div>
+              </div>
+            )}
+
+            <p className="text-xs text-slate-300 leading-relaxed">
+              Log notes and blockers for this task right now, or defer it to your 23rd-hour consolidated cycle report. Reports remain editable until the 24-hour cycle completes.
+            </p>
+            <div>
+              <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                What did you accomplish?
+              </label>
+              <textarea
+                rows={3}
+                value={taskSummary}
+                onChange={(e) => setTaskSummary(e.target.value)}
+                placeholder="e.g., Solved 28 GATE Discrete Math PYQs, traced Dijkstra & Kruskal edge cases..."
+                className="w-full rounded-xl bg-black/40 border border-white/10 px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-accent-cyan/50"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                Any blockers or weak concepts? (Optional)
+              </label>
+              <input
+                type="text"
+                value={taskBlocker}
+                onChange={(e) => setTaskBlocker(e.target.value)}
+                placeholder="e.g., Revisit Bayes theorem conditional independence proofs"
+                className="w-full rounded-xl bg-black/40 border border-white/10 px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-accent-cyan/50"
+              />
+            </div>
+
+            {/* Inline Manual Session Exception Option */}
+            <div className="rounded-2xl bg-white/[0.03] border border-white/10 p-3 space-y-3">
+              <button
+                type="button"
+                onClick={() => setIncludeManualLog((v) => !v)}
+                className="w-full flex items-center justify-between text-xs font-semibold text-accent-amber"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <Clock className="w-3.5 h-3.5" />
+                  {includeManualLog
+                    ? 'Hide Manual Session Exception'
+                    : '+ Log Manual Session Exception (Worked Off-Timer)'}
+                </span>
+                <span className="text-[10px] font-mono text-slate-400">
+                  {includeManualLog ? 'ON' : 'Optional'}
+                </span>
+              </button>
+
+              {includeManualLog && (
+                <div className="space-y-2.5 pt-2 border-t border-white/10">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-1">
+                        Start Time
+                      </label>
+                      <input
+                        type="datetime-local"
+                        value={manualStartInput}
+                        onChange={(e) => setManualStartInput(e.target.value)}
+                        className="w-full rounded-xl bg-black/45 border border-white/15 px-2.5 py-1.5 text-xs text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-1">
+                        End Time
+                      </label>
+                      <input
+                        type="datetime-local"
+                        value={manualEndInput}
+                        onChange={(e) => setManualEndInput(e.target.value)}
+                        className="w-full rounded-xl bg-black/45 border border-white/15 px-2.5 py-1.5 text-xs text-white"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-slate-400 mb-1">
+                      Reason (Amber-Tagged on Analytics) *
+                    </label>
+                    <input
+                      type="text"
+                      value={manualReason}
+                      onChange={(e) => setManualReason(e.target.value)}
+                      placeholder="e.g., Forgot to hit Start while solving offline PYQs"
+                      className="w-full rounded-xl bg-black/45 border border-white/15 px-3 py-1.5 text-xs text-white"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-2.5 pt-2">
+              <MagneticButton
+                variant="cyan"
+                className="flex-1"
+                onClick={() => void handlePromptSubmit(false)}
+              >
+                Log Task Report Now
+              </MagneticButton>
+              <MagneticButton
+                variant="ghost"
+                className="flex-1"
+                onClick={() => void handlePromptSubmit(true)}
+              >
+                Save for 23rd-Hour Consolidated Report
+              </MagneticButton>
+            </div>
           </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1.5">
-              Any blockers or weak concepts? (Optional)
-            </label>
-            <input
-              type="text"
-              value={taskBlocker}
-              onChange={(e) => setTaskBlocker(e.target.value)}
-              placeholder="e.g., Revisit Bayes theorem conditional independence proofs"
-              className="w-full rounded-xl bg-black/40 border border-white/10 px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-accent-cyan/50"
-            />
+        )}
+      </ModalDrawer>
+
+      {/* Gemini Ready-to-Send Markdown Prompt Preview Modal */}
+      <ModalDrawer
+        open={Boolean(geminiPreviewOpen && pendingExportBannerReport)}
+        onClose={() => setGeminiPreviewOpen(false)}
+        title="Ready-to-Send Gemini Markdown Prompt"
+        subtitle="Full cycle report formatted cleanly — copy & paste directly into your Gemini Chat."
+        maxWidthClass="max-w-3xl"
+      >
+        {pendingExportBannerReport && (
+          <div className="space-y-3">
+            <pre className="rounded-2xl bg-black/60 border border-white/10 p-4 text-xs font-mono text-slate-200 max-h-[52vh] overflow-y-auto whitespace-pre-wrap">
+              {buildGeminiReadyPrompt(pendingExportBannerReport)}
+            </pre>
+            <div className="flex flex-wrap justify-end gap-2">
+              <MagneticButton
+                variant="ghost"
+                onClick={async () => {
+                  await copyMarkdownToClipboard(
+                    buildGeminiReadyPrompt(pendingExportBannerReport)
+                  );
+                  pushToast({
+                    type: 'success',
+                    title: 'Copied Full Prompt to Clipboard',
+                  });
+                }}
+              >
+                <Copy className="w-4 h-4" />
+                Copy Prompt Only
+              </MagneticButton>
+              <MagneticButton
+                variant="emerald"
+                onClick={async () => {
+                  const text = buildGeminiReadyPrompt(pendingExportBannerReport);
+                  await copyMarkdownToClipboard(text);
+                  window.open(
+                    buildGeminiPrefillUrl(
+                      settings.geminiChatUrl || 'https://gemini.google.com/app',
+                      text
+                    ),
+                    '_blank',
+                    'noopener,noreferrer'
+                  );
+                }}
+              >
+                <ExternalLink className="w-4 h-4" />
+                Copy &amp; Open Gemini Chat
+              </MagneticButton>
+            </div>
           </div>
-          <div className="flex flex-col sm:flex-row gap-2.5 pt-2">
-            <MagneticButton
-              variant="cyan"
-              className="flex-1"
-              onClick={() => void handlePromptSubmit(false)}
-            >
-              Log Task Report Now
-            </MagneticButton>
-            <MagneticButton
-              variant="ghost"
-              className="flex-1"
-              onClick={() => void handlePromptSubmit(true)}
-            >
-              Save for 23rd-Hour Consolidated Report
-            </MagneticButton>
-          </div>
-        </div>
+        )}
       </ModalDrawer>
     </div>
   );

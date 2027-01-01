@@ -1,9 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import {
+  AtSign,
   CheckCircle2,
+  Copy,
   ExternalLink,
   Image as ImageIcon,
   Monitor,
+  Palette,
   Play,
   Quote,
   Save,
@@ -11,11 +14,14 @@ import {
   Smartphone,
   Sparkles,
   Trash2,
+  Type,
   Upload,
 } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { useToast } from '../contexts/ToastContext';
 import { deleteUserStorageFile, uploadUserFile } from '../services/storageService';
+import { FONT_PRESETS, THEME_PRESETS } from '../utils/themes';
+import { copyMarkdownToClipboard } from '../services/geminiExport';
 import { TiltCard } from '../components/ui/TiltCard';
 import { MagneticButton } from '../components/ui/MagneticButton';
 import { ResolvedImg } from '../components/ui/ResolvedImg';
@@ -32,6 +38,8 @@ export function SettingsPage() {
   } = useApp();
   const { pushToast } = useToast();
 
+  const [usernameInput, setUsernameInput] = useState(settings.username ?? '');
+  const [savingUsername, setSavingUsername] = useState(false);
   const [geminiUrl, setGeminiUrl] = useState(settings.geminiChatUrl);
   const [webhookUrl, setWebhookUrl] = useState(settings.geminiWebhookUrl);
   const [desktopQuote, setDesktopQuote] = useState(settings.lockScreenDesktopQuote ?? '');
@@ -46,6 +54,7 @@ export function SettingsPage() {
   );
 
   useEffect(() => {
+    setUsernameInput(settings.username ?? '');
     setGeminiUrl(settings.geminiChatUrl);
     setWebhookUrl(settings.geminiWebhookUrl);
     setDesktopQuote(settings.lockScreenDesktopQuote ?? '');
@@ -53,6 +62,7 @@ export function SettingsPage() {
     setMobileQuote(settings.lockScreenMobileQuote ?? '');
     setMobileAuthor(settings.lockScreenMobileAuthor ?? '');
   }, [
+    settings.username,
     settings.geminiChatUrl,
     settings.geminiWebhookUrl,
     settings.lockScreenDesktopQuote,
@@ -60,6 +70,31 @@ export function SettingsPage() {
     settings.lockScreenMobileQuote,
     settings.lockScreenMobileAuthor,
   ]);
+
+  const handleSaveUsername = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = usernameInput.trim().replace(/^@+/, '').replace(/[^a-zA-Z0-9_.-]/g, '_');
+    if (cleaned.length < 2) {
+      pushToast({
+        type: 'error',
+        title: 'Username Too Short',
+        description: 'Enter at least 2 characters for your Universal Vault handle.',
+      });
+      return;
+    }
+    setSavingUsername(true);
+    try {
+      await updateSettings({ username: cleaned });
+      setUsernameInput(cleaned);
+      pushToast({
+        type: 'success',
+        title: `Operator Handle Saved: @${cleaned}`,
+        description: 'Universal Vault viewing and submissions are now unlocked.',
+      });
+    } finally {
+      setSavingUsername(false);
+    }
+  };
 
   const handleSaveLockScreenQuote = async (target: 'desktop' | 'mobile') => {
     setSavingQuoteTarget(target);
@@ -239,6 +274,154 @@ export function SettingsPage() {
           </div>
         </div>
       </TiltCard>
+
+      {/* Mandatory Username for Universal Vault + Control Studio Theme & Font Customizer */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        {/* Operator Username Card */}
+        <TiltCard className="lg:col-span-5 p-6 space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <AtSign className="w-5 h-5 text-accent-cyan" />
+              <div>
+                <h3 className="text-base font-bold text-white">
+                  Universal Vault Username *
+                </h3>
+                <p className="text-[11px] text-slate-400">
+                  Required to view or submit entries to the shared Universal Vault
+                </p>
+              </div>
+            </div>
+            {settings.username ? (
+              <span className="px-2.5 py-0.5 rounded-full bg-accent-emerald/20 border border-accent-emerald/40 text-[10px] font-mono text-accent-emerald">
+                @{settings.username}
+              </span>
+            ) : (
+              <span className="px-2.5 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/50 text-[10px] font-mono text-amber-200">
+                REQUIRED
+              </span>
+            )}
+          </div>
+
+          <form onSubmit={(e) => void handleSaveUsername(e)} className="space-y-3">
+            <div className="flex items-center rounded-xl bg-black/45 border border-white/15 focus-within:border-accent-cyan px-3">
+              <span className="font-mono text-sm text-accent-cyan pr-1">@</span>
+              <input
+                type="text"
+                required
+                value={usernameInput}
+                onChange={(e) => setUsernameInput(e.target.value)}
+                placeholder="your_operator_handle"
+                className="flex-1 bg-transparent py-2.5 text-sm text-white placeholder:text-slate-500 focus:outline-none"
+              />
+            </div>
+            <MagneticButton
+              type="submit"
+              variant="cyan"
+              className="w-full rounded-xl py-2.5 text-xs"
+              disabled={savingUsername}
+            >
+              <Save className="w-4 h-4" />
+              {savingUsername ? 'Saving Username...' : 'Save Operator Username'}
+            </MagneticButton>
+          </form>
+        </TiltCard>
+
+        {/* Aesthetic Color Palette & Typography Blend */}
+        <TiltCard className="lg:col-span-7 p-6 space-y-5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <Palette className="w-5 h-5 text-accent-amber" />
+              <div>
+                <h3 className="text-base font-bold text-white">
+                  Control Studio — Colors &amp; Typography
+                </h3>
+                <p className="text-[11px] text-slate-400">
+                  Aesthetically blended ambient palettes and heading/body font pairings across all pages
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <span className="text-[11px] font-mono uppercase tracking-wider text-slate-400">
+              Color Atmosphere
+            </span>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {THEME_PRESETS.map((theme) => {
+                const active = (settings.themeId || 'obsidian-cyan') === theme.id;
+                return (
+                  <button
+                    key={theme.id}
+                    type="button"
+                    onClick={() => {
+                      void updateSettings({ themeId: theme.id });
+                      pushToast({
+                        type: 'success',
+                        title: `Theme Applied: ${theme.name}`,
+                      });
+                    }}
+                    className={`text-left rounded-2xl p-3 border transition-all flex items-center gap-3 ${
+                      active
+                        ? 'bg-white/[0.1] border-accent-cyan shadow-[0_0_20px_rgba(0,240,255,0.22)]'
+                        : 'bg-black/35 border-white/10 hover:border-white/25'
+                    }`}
+                  >
+                    <span
+                      style={{ background: theme.previewGradient }}
+                      className="w-8 h-8 rounded-xl shrink-0 border border-white/25 shadow-inner"
+                    />
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-white truncate">
+                        {theme.name}
+                      </div>
+                      <div className="text-[10px] text-slate-400 truncate">
+                        {theme.tagline}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <span className="text-[11px] font-mono uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+              <Type className="w-3.5 h-3.5 text-accent-cyan" />
+              Blended Aesthetic Fonts
+            </span>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {FONT_PRESETS.map((font) => {
+                const active = (settings.fontPreset || 'spatial-sans') === font.id;
+                return (
+                  <button
+                    key={font.id}
+                    type="button"
+                    onClick={() => {
+                      void updateSettings({ fontPreset: font.id });
+                      pushToast({
+                        type: 'success',
+                        title: `Font Applied: ${font.name}`,
+                      });
+                    }}
+                    className={`text-left rounded-2xl p-3 border transition-all ${
+                      active
+                        ? 'bg-amber-500/15 border-amber-400 text-amber-100 shadow-[0_0_18px_rgba(245,158,11,0.2)]'
+                        : 'bg-black/35 border-white/10 hover:border-white/25 text-slate-200'
+                    }`}
+                  >
+                    <div className={`text-sm font-bold text-white ${font.sampleClass}`}>
+                      {font.name}
+                    </div>
+                    <div className="text-[10px] text-slate-400 mt-0.5 truncate">
+                      {font.tagline}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </TiltCard>
+      </div>
 
       {/* Personal Post-Sign-In Welcome Screen Manager (Desktop 16:9 & Mobile 9:16) */}
       <div className="rounded-2xl bg-white/[0.03] border border-white/10 px-4 py-3 text-xs text-slate-300">
@@ -495,7 +678,27 @@ export function SettingsPage() {
               Test Gemini URL
               <ExternalLink className="w-3.5 h-3.5" />
             </a>
+            <button
+              type="button"
+              onClick={() => {
+                const bookmarkletCode = `javascript:(async()=>{try{const t=await navigator.clipboard.readText();const el=document.querySelector('rich-textarea div[contenteditable="true"],textarea,[contenteditable="true"]');if(el){el.focus();if(el.tagName==='TEXTAREA'){el.value=t;el.dispatchEvent(new Event('input',{bubbles:true}));}else{document.execCommand('insertText',false,t);}}else{alert('Click inside the Gemini chat box first, then click this bookmark.');}}catch(e){alert('Press Ctrl+V in Gemini to paste your copied .md report.');}})();`;
+                void copyMarkdownToClipboard(bookmarkletCode);
+                pushToast({
+                  type: 'success',
+                  title: 'Gemini Auto-Paste Bookmarklet Copied!',
+                  description:
+                    'Save it as a browser bookmark URL to auto-fill Gemini chat from clipboard in 1 click.',
+                });
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-accent-cyan/15 hover:bg-accent-cyan/25 border border-accent-cyan/35 text-xs font-semibold text-accent-cyan"
+            >
+              <Copy className="w-3.5 h-3.5" />
+              Copy 1-Click Gemini Auto-Paste Bookmarklet
+            </button>
           </div>
+          <p className="text-[11px] text-slate-400 leading-relaxed">
+            Because <code className="text-slate-200">gemini.google.com</code> restricts external websites from typing directly into its page across browser origins, G.R.I.N.D automatically copies your full ready-to-send <code className="text-slate-200">.md</code> prompt to the clipboard and passes <code className="text-slate-200">?prompt=</code> when opening Gemini — just press <strong className="text-white">Ctrl+V / Paste</strong> (or tap the bookmarklet) inside the Gemini chat box.
+          </p>
         </form>
       </TiltCard>
     </div>

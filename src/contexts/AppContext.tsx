@@ -25,6 +25,8 @@ import {
   removeAssetDoc,
   removeMotivationMedia,
   removeTemplate,
+  removeUniversalDate,
+  removeUniversalVaultLink,
   removeVaultLink,
   saveUserSettings,
   subscribeAssets,
@@ -33,6 +35,8 @@ import {
   subscribeReports,
   subscribeSessions,
   subscribeTemplates,
+  subscribeUniversalDates,
+  subscribeUniversalVault,
   subscribeUserSettings,
   subscribeVaultLinks,
   updateCycleFields,
@@ -42,6 +46,8 @@ import {
   upsertReport,
   upsertSession,
   upsertTemplate,
+  upsertUniversalDate,
+  upsertUniversalVaultLink,
   upsertVaultLink,
 } from '../services/firestoreService';
 import { deleteUserStorageFile } from '../services/storageService';
@@ -54,6 +60,7 @@ import type {
   Cycle,
   CycleReport,
   CycleTask,
+  ImportantDateEntry,
   MotivationMediaItem,
   PageId,
   SessionLog,
@@ -61,14 +68,18 @@ import type {
   TaskCategory,
   TaskReportEntry,
   TaskTemplate,
+  UniversalVaultLink,
   UserSettings,
   VaultLink,
 } from '../types/models';
 import {
   buildCycleLabel,
+  formatCompactTimerSpan,
+  getTaskTargetSeconds,
   toDateKey,
   TWENTY_FOUR_HOURS_MS,
 } from '../utils/time';
+import { applyThemeAndFontToDocument } from '../utils/themes';
 import { compileCycleMarkdownReport } from '../utils/markdown';
 import { createId } from '../utils/uid';
 import { useToast } from './ToastContext';
@@ -123,6 +134,8 @@ interface AppContextValue {
   assets: StudyAsset[];
   templates: TaskTemplate[];
   vaultLinks: VaultLink[];
+  universalVaultLinks: UniversalVaultLink[];
+  universalDates: ImportantDateEntry[];
   motivationMedia: MotivationMediaItem[];
   settings: UserSettings;
 
@@ -134,11 +147,15 @@ interface AppContextValue {
     description?: string;
     category: TaskCategory;
     plannedMinutes: number;
+    plannedSeconds?: number;
   }) => Promise<void>;
   updateActiveCycleTask: (
     taskId: string,
-    patch: Partial<Pick<CycleTask, 'name' | 'description' | 'category' | 'plannedMinutes'>>
+    patch: Partial<
+      Pick<CycleTask, 'name' | 'description' | 'category' | 'plannedMinutes' | 'plannedSeconds'>
+    >
   ) => Promise<void>;
+  addExtraTimeToTask: (taskId: string, extraSeconds: number) => Promise<void>;
   deleteActiveCycleTask: (taskId: string) => Promise<void>;
   reorderActiveCycleTasks: (orderedIds: string[]) => Promise<void>;
   startOrResumeTask: (taskId: string) => Promise<void>;
@@ -181,6 +198,12 @@ interface AppContextValue {
   deleteTemplate: (templateId: string) => Promise<void>;
   saveVaultLink: (link: Omit<VaultLink, 'uid'>) => Promise<void>;
   deleteVaultLink: (linkId: string) => Promise<void>;
+  togglePersonalVaultImportant: (link: VaultLink) => Promise<void>;
+  saveUniversalVaultLink: (link: Omit<UniversalVaultLink, 'submittedByUid' | 'submittedByUsername'>) => Promise<void>;
+  deleteUniversalVaultLink: (link: UniversalVaultLink) => Promise<void>;
+  toggleUniversalVaultImportant: (link: UniversalVaultLink) => Promise<void>;
+  saveImportantDateEntry: (entry: ImportantDateEntry) => Promise<void>;
+  deleteImportantDateEntry: (entry: ImportantDateEntry) => Promise<void>;
   saveMotivationItem: (item: Omit<MotivationMediaItem, 'uid'>) => Promise<void>;
   deleteMotivationItem: (item: MotivationMediaItem) => Promise<void>;
   updateSettings: (patch: Partial<UserSettings>) => Promise<void>;
@@ -189,7 +212,10 @@ interface AppContextValue {
 const DEFAULT_SETTINGS: Omit<UserSettings, 'uid'> = {
   email: '',
   displayName: 'Operator',
+  username: '',
   photoURL: '',
+  themeId: 'obsidian-cyan',
+  fontPreset: 'spatial-sans',
   lockScreenDesktopUrl: null,
   lockScreenDesktopPath: null,
   lockScreenDesktopQuote: '',
@@ -202,6 +228,8 @@ const DEFAULT_SETTINGS: Omit<UserSettings, 'uid'> = {
   geminiWebhookUrl: '',
   hasCompletedOnboarding: false,
   importantDates: {},
+  importantDateItems: [],
+  importantVaultIds: [],
   updatedAtMs: Date.now(),
 };
 
@@ -237,6 +265,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [assets, setAssets] = useState<StudyAsset[]>([]);
   const [templates, setTemplates] = useState<TaskTemplate[]>([DEFAULT_STUDY_TEMPLATE]);
   const [vaultLinks, setVaultLinks] = useState<VaultLink[]>([]);
+  const [universalVaultLinks, setUniversalVaultLinks] = useState<UniversalVaultLink[]>([]);
+  const [universalDates, setUniversalDates] = useState<ImportantDateEntry[]>([]);
   const [motivationMedia, setMotivationMedia] = useState<MotivationMediaItem[]>([]);
   const [settings, setSettings] = useState<UserSettings>({
     uid: '',
@@ -248,6 +278,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     useState<CycleReport | null>(null);
 
   const exportInFlightRef = useRef<Set<string>>(new Set());
+  const autoStopInFlightRef = useRef<Set<string>>(new Set());
 
   const currentUser = useMemo(() => {
     if (sandboxMode) {
@@ -268,6 +299,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [firebaseUser, sandboxMode]);
 
   const effectiveAllowed = sandboxMode || (Boolean(currentUser) && whitelistStatus.allowed);
+
+  // Apply selected Control Studio theme & font preset smoothly to document root
+  useEffect(() => {
+    applyThemeAndFontToDocument(settings.themeId, settings.fontPreset);
+  }, [settings.themeId, settings.fontPreset]);
 
   // Live 1-second master clock
   useEffect(() => {
@@ -323,6 +359,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setAssets(parsed.assets || []);
         setTemplates([DEFAULT_STUDY_TEMPLATE, ...(parsed.personalTemplates || [])]);
         setVaultLinks(parsed.vaultLinks || []);
+        setUniversalVaultLinks(parsed.universalVaultLinks || []);
+        setUniversalDates(parsed.universalDates || []);
         setMotivationMedia(parsed.motivationMedia || []);
         setSettings({
           uid: 'sandbox-operator',
@@ -355,6 +393,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         assets,
         personalTemplates,
         vaultLinks,
+        universalVaultLinks,
+        universalDates,
         motivationMedia,
         settings,
       })
@@ -367,6 +407,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     assets,
     templates,
     vaultLinks,
+    universalVaultLinks,
+    universalDates,
     motivationMedia,
     settings,
   ]);
@@ -381,6 +423,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setAssets([]);
       setTemplates([DEFAULT_STUDY_TEMPLATE]);
       setVaultLinks([]);
+      setUniversalVaultLinks([]);
+      setUniversalDates([]);
       setMotivationMedia([]);
       setSettings({ uid: '', ...DEFAULT_SETTINGS });
       setCompletionPrompt(null);
@@ -396,6 +440,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setAssets([]);
     setTemplates([DEFAULT_STUDY_TEMPLATE]);
     setVaultLinks([]);
+    setUniversalVaultLinks([]);
+    setUniversalDates([]);
     setMotivationMedia([]);
     setCompletionPrompt(null);
     setPendingExportBannerReport(null);
@@ -417,6 +463,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       subscribeAssets(uid, setAssets),
       subscribeTemplates(uid, setTemplates),
       subscribeVaultLinks(uid, setVaultLinks),
+      subscribeUniversalVault(setUniversalVaultLinks),
+      subscribeUniversalDates(setUniversalDates),
       subscribeMotivationMedia(uid, setMotivationMedia),
     ];
 
@@ -821,6 +869,91 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return () => window.clearInterval(intervalId);
   }, [effectiveAllowed, activeCycle, sessions, persistSession, sandboxMode, currentUser]);
 
+  // Auto-stop running task immediately when it reaches its planned target span (prevents extra overtime counting)
+  useEffect(() => {
+    if (!effectiveAllowed || !activeCycle?.activeTaskId) return;
+    const runningTask = activeCycle.tasks.find(
+      (t) => t.id === activeCycle.activeTaskId && t.status === 'ACTIVE' && t.startedAtMs
+    );
+    if (!runningTask || !runningTask.startedAtMs) return;
+
+    const targetSeconds = getTaskTargetSeconds(runningTask);
+    if (targetSeconds <= 0) return;
+
+    const delta = Math.max(0, Math.floor((nowMs - runningTask.startedAtMs) / 1000));
+    const totalElapsed = runningTask.actualSeconds + delta;
+    if (totalElapsed < targetSeconds) return;
+
+    const lockKey = `${activeCycle.id}_${runningTask.id}_${targetSeconds}`;
+    if (autoStopInFlightRef.current.has(lockKey)) return;
+    autoStopInFlightRef.current.add(lockKey);
+
+    const stopAtTarget = async () => {
+      const remainingAtStart = Math.max(0, targetSeconds - runningTask.actualSeconds);
+      const exactStopMs = runningTask.startedAtMs! + remainingAtStart * 1000;
+
+      let nextSessions = sessions;
+      const openSession = sessions.find(
+        (s) =>
+          s.cycleId === activeCycle.id &&
+          s.taskId === runningTask.id &&
+          s.endTimeMs === null
+      );
+      if (openSession) {
+        const closed: SessionLog = {
+          ...openSession,
+          endTimeMs: Math.max(openSession.startTimeMs, exactStopMs),
+          durationSeconds: Math.max(
+            0,
+            Math.floor((Math.max(openSession.startTimeMs, exactStopMs) - openSession.startTimeMs) / 1000)
+          ),
+          lastHeartbeatMs: exactStopMs,
+        };
+        await persistSession(closed);
+        nextSessions = sessions.map((s) => (s.id === closed.id ? closed : s));
+      }
+
+      const updatedTasks = activeCycle.tasks.map((t) =>
+        t.id === runningTask.id
+          ? {
+              ...t,
+              status: 'PAUSED' as const,
+              actualSeconds: targetSeconds,
+              startedAtMs: null,
+            }
+          : t
+      );
+
+      const updatedCycle: Cycle = {
+        ...activeCycle,
+        status: 'ACTIVE',
+        activeTaskId: null,
+        lastHeartbeatMs: Date.now(),
+        tasks: updatedTasks,
+        updatedAtMs: Date.now(),
+      };
+      await persistCycle(updatedCycle);
+      await syncReportForCycle(updatedCycle, nextSessions);
+
+      pushToast({
+        type: 'warning',
+        title: `Planned Timer Finished: ${runningTask.name}`,
+        description: `Stopped cleanly at ${formatCompactTimerSpan(targetSeconds)}. Add Extra Time if you need more, or click Complete.`,
+      });
+    };
+
+    void stopAtTarget();
+  }, [
+    effectiveAllowed,
+    activeCycle,
+    sessions,
+    nowMs,
+    persistSession,
+    persistCycle,
+    syncReportForCycle,
+    pushToast,
+  ]);
+
   // Continuous background operation: active task & 24h timers rely on persisted Firebase timestamps
   // and remain running across page refreshes or closing/reopening the app until paused, completed, or stopped.
 
@@ -867,6 +1000,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               description: t.description,
               category: t.category,
               plannedMinutes: t.plannedMinutes,
+              plannedSeconds: t.plannedSeconds,
               actualSeconds: 0,
               status: 'IDLE',
               startedAtMs: null,
@@ -892,6 +1026,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             description: t.description,
             category: t.category,
             plannedMinutes: t.plannedMinutes,
+            plannedSeconds: t.plannedSeconds,
             actualSeconds: 0,
             status: 'IDLE',
             startedAtMs: null,
@@ -1008,15 +1143,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       description?: string;
       category: TaskCategory;
       plannedMinutes: number;
+      plannedSeconds?: number;
     }) => {
       if (!activeCycle) return;
+      const targetSecs =
+        task.plannedSeconds && task.plannedSeconds > 0
+          ? Math.round(task.plannedSeconds)
+          : Math.max(10, Math.round(task.plannedMinutes * 60));
       const newTask: CycleTask = {
         id: createId('task'),
         priority: activeCycle.tasks.length + 1,
         name: task.name.trim(),
         description: task.description?.trim(),
         category: task.category,
-        plannedMinutes: Math.max(5, task.plannedMinutes),
+        plannedMinutes: Math.max(1, Math.round(targetSecs / 60)),
+        plannedSeconds: targetSecs,
         actualSeconds: 0,
         status: 'IDLE',
         startedAtMs: null,
@@ -1037,7 +1178,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const updateActiveCycleTask = useCallback(
     async (
       taskId: string,
-      patch: Partial<Pick<CycleTask, 'name' | 'description' | 'category' | 'plannedMinutes'>>
+      patch: Partial<
+        Pick<
+          CycleTask,
+          'name' | 'description' | 'category' | 'plannedMinutes' | 'plannedSeconds'
+        >
+      >
     ) => {
       if (!activeCycle) return;
       const updated: Cycle = {
@@ -1049,6 +1195,40 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       await syncReportForCycle(updated, sessions);
     },
     [activeCycle, persistCycle, syncReportForCycle, sessions]
+  );
+
+  const addExtraTimeToTask = useCallback(
+    async (taskId: string, extraSeconds: number) => {
+      if (!activeCycle || extraSeconds <= 0) return;
+      const task = activeCycle.tasks.find((t) => t.id === taskId);
+      if (!task) return;
+      const baseTarget = getTaskTargetSeconds(task);
+      const nextTargetSeconds = baseTarget + Math.round(extraSeconds);
+      const updatedTasks = activeCycle.tasks.map((t) =>
+        t.id === taskId
+          ? {
+              ...t,
+              plannedSeconds: nextTargetSeconds,
+              plannedMinutes: Math.max(1, Math.round(nextTargetSeconds / 60)),
+              status: t.status === 'COMPLETED' ? ('PAUSED' as const) : t.status,
+              completedAtMs: t.status === 'COMPLETED' ? null : t.completedAtMs,
+            }
+          : t
+      );
+      const updatedCycle: Cycle = {
+        ...activeCycle,
+        tasks: updatedTasks,
+        updatedAtMs: Date.now(),
+      };
+      await persistCycle(updatedCycle);
+      await syncReportForCycle(updatedCycle, sessions);
+      pushToast({
+        type: 'success',
+        title: `Added +${formatCompactTimerSpan(extraSeconds)} Extra Time`,
+        description: `New target for "${task.name}" is ${formatCompactTimerSpan(nextTargetSeconds)}.`,
+      });
+    },
+    [activeCycle, persistCycle, syncReportForCycle, sessions, pushToast]
   );
 
   const deleteActiveCycleTask = useCallback(
@@ -1134,6 +1314,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
       const targetTask = nextTasks.find((t) => t.id === taskId);
       if (!targetTask) return;
+
+      const targetSecs = getTaskTargetSeconds(targetTask);
+      if (targetSecs > 0 && targetTask.actualSeconds >= targetSecs) {
+        pushToast({
+          type: 'info',
+          title: 'Planned Task Timer Complete',
+          description: `Add + Extra Time on "${targetTask.name}" if you want to log additional time, or click Complete.`,
+        });
+        return;
+      }
 
       const newSession: SessionLog = {
         id: createId('sess'),
@@ -1628,6 +1818,189 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [currentUser, settings, sandboxMode]
   );
 
+  const togglePersonalVaultImportant = useCallback(
+    async (link: VaultLink) => {
+      await saveVaultLink({ ...link, isImportant: !link.isImportant });
+    },
+    [saveVaultLink]
+  );
+
+  const saveUniversalVaultLink = useCallback(
+    async (
+      link: Omit<UniversalVaultLink, 'submittedByUid' | 'submittedByUsername'>
+    ) => {
+      if (!currentUser) return;
+      const uname = (settings.username || '').trim();
+      if (!uname) {
+        pushToast({
+          type: 'warning',
+          title: 'Username Required',
+          description: 'Please set your Username in Control Room before posting to Universal Vault.',
+        });
+        return;
+      }
+
+      const full: UniversalVaultLink = {
+        ...link,
+        submittedByUid: currentUser.uid,
+        submittedByUsername: uname,
+        updatedAtMs: Date.now(),
+      };
+
+      if (sandboxMode) {
+        setUniversalVaultLinks((prev) => {
+          const idx = prev.findIndex((v) => v.id === full.id);
+          if (idx === -1) return [full, ...prev];
+          const copy = [...prev];
+          copy[idx] = full;
+          return copy;
+        });
+      } else {
+        await upsertUniversalVaultLink(full);
+      }
+
+      pushToast({
+        type: 'success',
+        title: 'Published to Universal Vault',
+        description: `Shared publicly by @${uname}.`,
+      });
+    },
+    [currentUser, settings.username, sandboxMode, pushToast]
+  );
+
+  const deleteUniversalVaultLink = useCallback(
+    async (link: UniversalVaultLink) => {
+      if (!currentUser) return;
+      if (link.pdfStoragePath) {
+        await deleteUserStorageFile(link.pdfStoragePath);
+      }
+      if (sandboxMode) {
+        setUniversalVaultLinks((prev) => prev.filter((v) => v.id !== link.id));
+      } else {
+        await removeUniversalVaultLink(link.id);
+      }
+      pushToast({ type: 'info', title: 'Universal Vault entry deleted' });
+    },
+    [currentUser, sandboxMode, pushToast]
+  );
+
+  const toggleUniversalVaultImportant = useCallback(
+    async (link: UniversalVaultLink) => {
+      if (!currentUser) return;
+      const existingFavs = settings.importantVaultIds || [];
+      const isFav = existingFavs.includes(link.id);
+      const nextFavs = isFav
+        ? existingFavs.filter((id) => id !== link.id)
+        : [...existingFavs, link.id];
+      await updateSettings({ importantVaultIds: nextFavs });
+
+      if (!link.isDemo) {
+        const uids = link.importantByUids || [];
+        const nextUids = uids.includes(currentUser.uid)
+          ? uids.filter((id) => id !== currentUser.uid)
+          : [...uids, currentUser.uid];
+        const updatedLink: UniversalVaultLink = { ...link, importantByUids: nextUids };
+        if (sandboxMode) {
+          setUniversalVaultLinks((prev) =>
+            prev.map((v) => (v.id === link.id ? updatedLink : v))
+          );
+        } else {
+          await upsertUniversalVaultLink(updatedLink);
+        }
+      }
+    },
+    [currentUser, settings.importantVaultIds, updateSettings, sandboxMode]
+  );
+
+  const saveImportantDateEntry = useCallback(
+    async (entry: ImportantDateEntry) => {
+      if (!currentUser) return;
+      const normalizedId = entry.id || createId('impdate');
+      const fullEntry: ImportantDateEntry = {
+        ...entry,
+        id: normalizedId,
+        scope: entry.scope || 'private',
+        createdByUid: currentUser.uid,
+        createdByUsername:
+          (settings.username || '').trim() || currentUser.displayName || 'Operator',
+        updatedAtMs: Date.now(),
+      };
+
+      if (fullEntry.scope === 'universal') {
+        if (sandboxMode) {
+          setUniversalDates((prev) => {
+            const idx = prev.findIndex((d) => d.id === normalizedId);
+            if (idx === -1) return [fullEntry, ...prev];
+            const copy = [...prev];
+            copy[idx] = fullEntry;
+            return copy;
+          });
+        } else {
+          await upsertUniversalDate(fullEntry);
+        }
+        pushToast({
+          type: 'success',
+          title: 'Universal Important Date Saved',
+          description: `Visible to all operators (${fullEntry.dateKey}).`,
+        });
+        return;
+      }
+
+      const existingList = settings.importantDateItems || [];
+      const legacyMap = { ...(settings.importantDates || {}) };
+      const idx = existingList.findIndex((d) => d.id === normalizedId);
+      const nextList =
+        idx === -1
+          ? [...existingList, fullEntry]
+          : existingList.map((d, i) => (i === idx ? fullEntry : d));
+
+      // Keep legacy single-entry map in sync for primary date marker display
+      legacyMap[fullEntry.dateKey] = fullEntry;
+      await updateSettings({
+        importantDateItems: nextList,
+        importantDates: legacyMap,
+      });
+      pushToast({
+        type: 'success',
+        title: 'Private Important Date Saved',
+        description: `${fullEntry.dateKey} saved for your account.`,
+      });
+    },
+    [currentUser, settings, sandboxMode, updateSettings, pushToast]
+  );
+
+  const deleteImportantDateEntry = useCallback(
+    async (entry: ImportantDateEntry) => {
+      if (!currentUser) return;
+      if (entry.scope === 'universal' && entry.id) {
+        if (sandboxMode) {
+          setUniversalDates((prev) => prev.filter((d) => d.id !== entry.id));
+        } else {
+          await removeUniversalDate(entry.id);
+        }
+        pushToast({ type: 'info', title: 'Universal date removed' });
+        return;
+      }
+
+      const nextList = (settings.importantDateItems || []).filter(
+        (d) => !(entry.id ? d.id === entry.id : d.dateKey === entry.dateKey)
+      );
+      const nextLegacy = { ...(settings.importantDates || {}) };
+      const remainingForDay = nextList.find((d) => d.dateKey === entry.dateKey);
+      if (remainingForDay) {
+        nextLegacy[entry.dateKey] = remainingForDay;
+      } else {
+        delete nextLegacy[entry.dateKey];
+      }
+      await updateSettings({
+        importantDateItems: nextList,
+        importantDates: nextLegacy,
+      });
+      pushToast({ type: 'info', title: 'Private date marker removed' });
+    },
+    [currentUser, sandboxMode, settings, updateSettings, pushToast]
+  );
+
   const completeOnboarding = useCallback(async () => {
     setShowOnboarding(false);
     await updateSettings({ hasCompletedOnboarding: true });
@@ -1664,12 +2037,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     assets,
     templates,
     vaultLinks,
+    universalVaultLinks,
+    universalDates,
     motivationMedia,
     settings,
     startNewCycle,
     applyTemplateToActiveCycle,
     addTaskToActiveCycle,
     updateActiveCycleTask,
+    addExtraTimeToTask,
     deleteActiveCycleTask,
     reorderActiveCycleTasks,
     startOrResumeTask,
@@ -1691,6 +2067,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     deleteTemplate,
     saveVaultLink,
     deleteVaultLink,
+    togglePersonalVaultImportant,
+    saveUniversalVaultLink,
+    deleteUniversalVaultLink,
+    toggleUniversalVaultImportant,
+    saveImportantDateEntry,
+    deleteImportantDateEntry,
     saveMotivationItem,
     deleteMotivationItem,
     updateSettings,

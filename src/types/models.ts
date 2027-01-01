@@ -19,6 +19,7 @@ export interface CycleTask {
   description?: string;
   category: TaskCategory;
   plannedMinutes: number;
+  plannedSeconds?: number;
   actualSeconds: number;
   status: TaskStatus;
   startedAtMs?: number | null;
@@ -122,6 +123,7 @@ export interface TemplateTaskItem {
   name: string;
   description?: string;
   plannedMinutes: number;
+  plannedSeconds?: number;
   category: TaskCategory;
 }
 
@@ -153,6 +155,27 @@ export interface VaultLink {
   notes: string;
   tags: string[];
   supplementalLinks: SupplementalLink[];
+  isImportant?: boolean;
+  dateAddedMs: number;
+  updatedAtMs: number;
+}
+
+export interface UniversalVaultLink {
+  id: string;
+  submittedByUid: string;
+  submittedByUsername: string;
+  title: string;
+  primaryUrl?: string;
+  pdfUrl?: string;
+  pdfStoragePath?: string;
+  pdfFileName?: string;
+  category: VaultCategory;
+  notes: string;
+  additionalData?: string;
+  tags: string[];
+  supplementalLinks: SupplementalLink[];
+  importantByUids?: string[];
+  isDemo?: boolean;
   dateAddedMs: number;
   updatedAtMs: number;
 }
@@ -188,12 +211,29 @@ export interface MotivationMediaItem {
   isBuiltIn?: boolean;
 }
 
+export type ThemePresetId =
+  | 'obsidian-cyan'
+  | 'indigo-violet'
+  | 'emerald-matrix'
+  | 'crimson-ember'
+  | 'solar-gold';
+
+export type FontPresetId =
+  | 'spatial-sans'
+  | 'montega-editorial'
+  | 'cormorant-serif'
+  | 'mono-tech';
+
 export interface ImportantDateEntry {
+  id?: string;
   dateKey: string;
   title?: string;
   reason: string;
   timing?: string;
   accent?: 'crimson' | 'amber' | 'cyan' | 'emerald';
+  scope?: 'private' | 'universal';
+  createdByUid?: string;
+  createdByUsername?: string;
   updatedAtMs: number;
 }
 
@@ -201,7 +241,10 @@ export interface UserSettings {
   uid: string;
   email: string;
   displayName: string;
+  username?: string;
   photoURL: string;
+  themeId?: ThemePresetId;
+  fontPreset?: FontPresetId;
   lockScreenDesktopUrl: string | null;
   lockScreenDesktopPath: string | null;
   lockScreenDesktopQuote?: string;
@@ -214,6 +257,8 @@ export interface UserSettings {
   geminiWebhookUrl: string;
   hasCompletedOnboarding: boolean;
   importantDates?: Record<string, ImportantDateEntry>;
+  importantDateItems?: ImportantDateEntry[];
+  importantVaultIds?: string[];
   updatedAtMs: number;
 }
 

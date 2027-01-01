@@ -32,6 +32,25 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // Shared Universal Vault accessible across all 7 whitelisted users
+    match /universalVault/{linkId} {
+      allow read, create, update: if isWhitelisted();
+      allow delete: if isWhitelisted()
+        && resource.data.submittedByUid == request.auth.uid;
+    }
+
+    // Shared Universal Vault chunked PDFs/files
+    match /universalFileChunks/{chunkId} {
+      allow read, create, update, delete: if isWhitelisted();
+    }
+
+    // Shared Universal Important Dates visible to all whitelisted users
+    match /universalDates/{dateItemId} {
+      allow read, create: if isWhitelisted();
+      allow update, delete: if isWhitelisted()
+        && resource.data.createdByUid == request.auth.uid;
+    }
+
     // Strict Per-User Isolation inside the single Firebase project (one private tree per Gmail UID)
     match /users/{uid} {
       allow read, write: if isWhitelisted() && request.auth.uid == uid;

@@ -15,9 +15,11 @@ import {
   Play,
   Plus,
   Repeat,
+  Repeat1,
   SkipBack,
   SkipForward,
   SlidersHorizontal,
+  Smartphone,
   Sparkles,
   Square,
   Trash2,
@@ -120,9 +122,19 @@ interface QueueEntry {
 }
 
 export function MotivationPage() {
-  const { user, motivationMedia, saveMotivationItem, deleteMotivationItem } = useApp();
+  const {
+    user,
+    motivationMedia,
+    saveMotivationItem,
+    deleteMotivationItem,
+    setActivePage,
+  } = useApp();
   const { isMobile } = useViewport();
   const { pushToast } = useToast();
+
+  const [mobileAccepted, setMobileAccepted] = useState(false);
+  const [repeatSingleAudio, setRepeatSingleAudio] = useState(false);
+  const [loopAllCarousels, setLoopAllCarousels] = useState(true);
 
   const [trackIndex, setTrackIndex] = useState(0);
   const [audioTrackIndex, setAudioTrackIndex] = useState(0);
@@ -449,9 +461,17 @@ export function MotivationPage() {
   };
 
   // Sequential playback on MP3 completion:
-  // If Repeat is enabled on the current Carousel -> repeats that Carousel's MP3s only!
-  // Otherwise advances across MP3s -> next Carousel -> stops after final MP3.
+  // 1) If Repeat Single Audio is enabled -> repeats ONLY this active MP3 inside the current carousel.
+  // 2) Else if Repeat Carousel is enabled on current Carousel -> cycles through this Carousel's MP3s only.
+  // 3) Else advances to next MP3 -> next Carousel -> when all Carousels complete, loops back to #1 with toast!
   const handleAudioEnded = () => {
+    if (repeatSingleAudio && activeAudio?.url && audioRef.current) {
+      audioRef.current.currentTime = 0;
+      setCurrentTime(0);
+      void playCurrentAudioElement();
+      return;
+    }
+
     if (currentTrack?.repeat && currentAudioTracks.length > 0) {
       if (currentAudioTracks.length === 1) {
         if (audioRef.current) {
@@ -487,7 +507,24 @@ export function MotivationPage() {
       return;
     }
 
-    // Reached the final MP3 of the last Carousel -> stop cleanly
+    // Reached the final MP3 of the last Carousel
+    if (loopAllCarousels && flatMp3Queue.length > 0) {
+      const firstEntry = flatMp3Queue[0];
+      setCurrentTime(0);
+      setDuration(0);
+      setSlideIndex(0);
+      slideStartedAtRef.current = Date.now();
+      autoPlayPendingRef.current = true;
+      setTrackIndex(firstEntry.carouselIndex);
+      setAudioTrackIndex(firstEntry.audioIndex);
+      pushToast({
+        type: 'info',
+        title: 'Repeating the Carousels Again',
+        description: `Completed all carousels — restarting from "${firstEntry.carouselTitle}".`,
+      });
+      return;
+    }
+
     autoPlayPendingRef.current = false;
     setIsPlaying(false);
     setHasMusicStarted(false);
@@ -976,18 +1013,55 @@ export function MotivationPage() {
     : null;
   const resolvedEnlargedUrl = useResolvedMediaUrl(enlargedActivePhoto?.url);
 
-  if (isMobile) {
+  if (isMobile && !mobileAccepted) {
     return (
-      <div className="min-h-[65vh] flex items-center justify-center p-4">
-        <TiltCard className="max-w-md w-full p-8 text-center spotlight-amber">
-          <div className="w-14 h-14 mx-auto mb-4 rounded-2xl bg-accent-amber/20 border border-accent-amber/40 flex items-center justify-center">
-            <Monitor className="w-7 h-7 text-accent-amber" />
-          </div>
-          <h1 className="text-xl font-bold text-white">Desktop-Only Immersive Studio</h1>
-          <p className="text-sm text-slate-300 mt-2 leading-relaxed">
-            The Motivation Studio pairs your Carousels, wavy audio player, and G.R.I.N.D Arc Reactor visualizer exclusively on desktop viewports (≥ 768px).
-          </p>
-        </TiltCard>
+      <div className="min-h-[68vh] flex items-center justify-center p-3">
+        <AnimatePresence mode="wait">
+          <motion.div
+            key="mobile-studio-prompt"
+            initial={{ opacity: 0, scale: 0.92, y: 18 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.94, y: -12 }}
+            transition={{ type: 'spring', stiffness: 320, damping: 24 }}
+            className="w-full max-w-md"
+          >
+            <TiltCard className="p-6 sm:p-8 text-center spotlight-amber border border-amber-400/35 shadow-[0_24px_60px_rgba(0,0,0,0.75)]">
+              <motion.div
+                animate={{ scale: [1, 1.07, 1], rotate: [0, 2, -2, 0] }}
+                transition={{ duration: 3.4, repeat: Infinity, ease: 'easeInOut' }}
+                className="w-16 h-16 mx-auto mb-4 rounded-2xl bg-amber-500/20 border border-amber-400/50 flex items-center justify-center shadow-[0_0_28px_rgba(245,158,11,0.3)]"
+              >
+                <Smartphone className="w-8 h-8 text-accent-amber" />
+              </motion.div>
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-accent-cyan/15 border border-accent-cyan/35 text-[10px] font-mono uppercase tracking-wider text-accent-cyan mb-3">
+                Mobile Studio Confirmation
+              </span>
+              <h1 className="font-montega text-2xl font-bold text-white">
+                Open Motivation Studio on Mobile?
+              </h1>
+              <p className="text-xs sm:text-sm text-slate-300 mt-2.5 leading-relaxed">
+                This studio uses the animated <strong className="text-white">G.R.I.N.D Arc Reactor</strong>, live wavy audio visualizers, and carousel slideshows tailored cleanly for mobile screens. Is it OK to launch?
+              </p>
+              <div className="mt-6 flex flex-col sm:flex-row gap-2.5">
+                <MagneticButton
+                  variant="amber"
+                  className="flex-1 rounded-full py-3"
+                  onClick={() => setMobileAccepted(true)}
+                >
+                  <Sparkles className="w-4 h-4" />
+                  OK, Enter Mobile Studio
+                </MagneticButton>
+                <MagneticButton
+                  variant="ghost"
+                  className="flex-1 rounded-full py-3"
+                  onClick={() => setActivePage('command-center')}
+                >
+                  Back to Overview
+                </MagneticButton>
+              </div>
+            </TiltCard>
+          </motion.div>
+        </AnimatePresence>
       </div>
     );
   }
@@ -1009,10 +1083,10 @@ export function MotivationPage() {
           >
             <motion.div
               whileHover={{ scale: 1.025, y: -1 }}
-              className="pointer-events-auto obsidian-glass-elevated specular-border rounded-full pl-4 pr-2.5 py-2 flex items-center gap-4 border border-accent-cyan/45 shadow-[0_12px_40px_rgba(0,0,0,0.85),0_0_24px_rgba(0,240,255,0.25)] backdrop-blur-2xl"
+              className="pointer-events-auto obsidian-glass-elevated specular-border rounded-full pl-3 sm:pl-4 pr-2 py-1.5 sm:py-2 flex items-center gap-2 sm:gap-4 max-w-[calc(100vw-24px)] border border-accent-cyan/45 shadow-[0_12px_40px_rgba(0,0,0,0.85),0_0_24px_rgba(0,240,255,0.25)] backdrop-blur-2xl"
             >
-              <div className="flex items-center gap-2.5">
-                <span className="flex items-end gap-[2px] h-4">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="flex items-end gap-[2px] h-4 shrink-0">
                   {[0, 1, 2, 3].map((b) => (
                     <motion.span
                       key={b}
@@ -1030,8 +1104,8 @@ export function MotivationPage() {
                     />
                   ))}
                 </span>
-                <div className="max-w-[260px] truncate text-xs">
-                  <span className="text-slate-400 font-mono mr-1.5">
+                <div className="max-w-[120px] sm:max-w-[260px] truncate text-xs">
+                  <span className="hidden sm:inline text-slate-400 font-mono mr-1.5">
                     {isPlaying ? 'NOW PLAYING:' : 'PAUSED:'}
                   </span>
                   <span className="font-semibold text-white">
@@ -1043,7 +1117,7 @@ export function MotivationPage() {
               <button
                 type="button"
                 onClick={() => void togglePlay()}
-                className="px-3 py-1 rounded-full bg-white/10 hover:bg-white/20 text-[11px] font-semibold text-white transition-colors"
+                className="px-2.5 sm:px-3 py-1 rounded-full bg-white/10 hover:bg-white/20 text-[11px] font-semibold text-white transition-colors shrink-0"
               >
                 {isPlaying ? 'Pause' : 'Resume'}
               </button>
@@ -1051,10 +1125,11 @@ export function MotivationPage() {
               <button
                 type="button"
                 onClick={stopAllMusic}
-                className="inline-flex items-center gap-1.5 rounded-full bg-accent-crimson/90 hover:bg-accent-crimson px-3.5 py-1.5 text-xs font-bold text-white shadow-[0_0_18px_rgba(239,68,68,0.45)] transition-all"
+                className="inline-flex items-center gap-1 rounded-full bg-accent-crimson/90 hover:bg-accent-crimson px-3 py-1 sm:py-1.5 text-[11px] sm:text-xs font-bold text-white shadow-[0_0_18px_rgba(239,68,68,0.45)] transition-all shrink-0"
               >
                 <Square className="w-3 h-3 fill-current" />
-                Stop All Music
+                <span className="hidden sm:inline">Stop All Music</span>
+                <span className="sm:hidden">Stop</span>
               </button>
             </motion.div>
           </motion.div>
@@ -1062,18 +1137,18 @@ export function MotivationPage() {
       </AnimatePresence>
 
       {/* Header */}
-      <div className="flex items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
         <div>
-          <h1 className="font-montega text-3xl lg:text-4xl font-bold tracking-wide bg-gradient-to-r from-white via-amber-100 to-accent-cyan bg-clip-text text-transparent">
+          <h1 className="font-montega text-2xl sm:text-3xl lg:text-4xl font-bold tracking-wide bg-gradient-to-r from-white via-amber-100 to-accent-cyan bg-clip-text text-transparent">
             Motivation Studio
           </h1>
-          <p className="font-elegant italic text-base text-slate-300 mt-1">
+          <p className="font-elegant italic text-sm sm:text-base text-slate-300 mt-1">
             Mixed Landscape &amp; Vertical Carousels, Wavy Reactor Audio &amp; Focus Flow
           </p>
         </div>
         <MagneticButton
           variant="amber"
-          className="rounded-full"
+          className="rounded-full self-start sm:self-auto"
           onClick={() => setUploadOpen(true)}
         >
           <Plus className="w-4 h-4" />
@@ -1155,11 +1230,11 @@ export function MotivationPage() {
               </div>
             )}
 
-            {/* Dynamic Stage Grid: Adjusts automatically for Vertical (9:16) vs Landscape (16:9) */}
-            <div className="relative z-10 flex-1 grid grid-cols-12 items-center p-7 lg:p-8 gap-6">
+            {/* Dynamic Stage Grid: Adjusts smoothly on both Mobile & Desktop for Vertical (9:16) vs Landscape (16:9) */}
+            <div className="relative z-10 flex-1 grid grid-cols-1 lg:grid-cols-12 items-center p-4 sm:p-7 lg:p-8 gap-5 lg:gap-6">
               <motion.div
                 layout
-                className={`${isCurrentVertical ? 'col-span-5' : 'col-span-6'} space-y-4`}
+                className={`${isCurrentVertical ? 'lg:col-span-5' : 'lg:col-span-6'} space-y-3 sm:space-y-4`}
               >
                 <div className="flex flex-wrap items-center gap-2">
                   <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full obsidian-glass text-xs font-mono text-accent-amber border border-amber-400/30">
@@ -1293,11 +1368,11 @@ export function MotivationPage() {
                 </div>
               </motion.div>
 
-              {/* Right Side: Adapts seamlessly between Vertical Portrait Showcase + Arc Reactor vs Landscape Arc Reactor */}
+              {/* Right Side: Responsive Vertical Portrait + Arc Reactor on both Mobile & Desktop */}
               {isCurrentVertical && activeSlide ? (
                 <motion.div
                   layout
-                  className="col-span-7 flex items-center justify-center gap-6"
+                  className="lg:col-span-7 flex flex-col sm:flex-row items-center justify-center gap-4 sm:gap-6"
                 >
                   <motion.div
                     key={activeSlide.url}
@@ -1309,7 +1384,7 @@ export function MotivationPage() {
                       setEnlargedState({ item: currentTrack, index: slideIndex })
                     }
                     title="Click to enlarge vertical portrait"
-                    className="cursor-pointer group relative aspect-[9/16] h-[360px] rounded-3xl overflow-hidden border-2 border-white/25 shadow-[0_24px_60px_rgba(0,0,0,0.85),0_0_28px_rgba(0,240,255,0.18)] bg-black/50 shrink-0"
+                    className="cursor-pointer group relative aspect-[9/16] h-[250px] sm:h-[360px] rounded-3xl overflow-hidden border-2 border-white/25 shadow-[0_24px_60px_rgba(0,0,0,0.85),0_0_28px_rgba(0,240,255,0.18)] bg-black/50 shrink-0"
                   >
                     <ResolvedImg
                       src={activeSlide.url}
@@ -1321,7 +1396,7 @@ export function MotivationPage() {
                       Enlarge
                     </div>
                   </motion.div>
-                  <div className="flex-1 h-80">
+                  <div className="w-full sm:flex-1 h-56 sm:h-80">
                     <AudioVisualizer3D
                       analyser={analyserRef.current}
                       isPlaying={isPlaying}
@@ -1329,7 +1404,7 @@ export function MotivationPage() {
                   </div>
                 </motion.div>
               ) : (
-                <motion.div layout className="col-span-6 h-80">
+                <motion.div layout className="lg:col-span-6 h-56 sm:h-80">
                   <AudioVisualizer3D
                     analyser={analyserRef.current}
                     isPlaying={isPlaying}
@@ -1338,8 +1413,8 @@ export function MotivationPage() {
               )}
             </div>
 
-            {/* Wavy Music Player Dock */}
-            <div className="relative z-10 p-5 lg:p-6 border-t border-white/10 obsidian-glass-elevated">
+            {/* Wavy Music Player Dock — Responsive Mobile & Desktop with Track-Only / Carousel / Series Repeat Controls */}
+            <div className="relative z-10 p-4 sm:p-5 lg:p-6 border-t border-white/10 obsidian-glass-elevated space-y-3 sm:space-y-0">
               <audio
                 ref={audioRef}
                 src={resolvedAudioUrl || undefined}
@@ -1355,7 +1430,7 @@ export function MotivationPage() {
                 onEnded={handleAudioEnded}
               />
 
-              <div className="flex items-center gap-3.5">
+              <div className="flex flex-wrap items-center gap-2.5 sm:gap-3.5">
                 <button
                   type="button"
                   disabled={motivationMedia.length <= 1}
@@ -1369,7 +1444,7 @@ export function MotivationPage() {
                 {activeAudio?.url ? (
                   <MagneticButton
                     variant="amber"
-                    className="w-12 h-12 rounded-full p-0 shadow-[0_0_24px_rgba(245,158,11,0.45)]"
+                    className="w-11 h-11 sm:w-12 sm:h-12 rounded-full p-0 shadow-[0_0_24px_rgba(245,158,11,0.45)]"
                     onClick={() => void togglePlay()}
                   >
                     {isPlaying ? (
@@ -1395,31 +1470,69 @@ export function MotivationPage() {
                   <SkipForward className="w-4 h-4" />
                 </button>
 
-                {/* Per-Carousel Repeat Button */}
+                {/* Repeat This Audio Only */}
+                <button
+                  type="button"
+                  disabled={!activeAudio?.url}
+                  onClick={() => {
+                    const next = !repeatSingleAudio;
+                    setRepeatSingleAudio(next);
+                    pushToast({
+                      type: 'info',
+                      title: next ? 'Repeat This Audio: ON' : 'Repeat This Audio: OFF',
+                      description: next
+                        ? `Looping only "${activeAudio?.title}" while viewing this carousel.`
+                        : 'Carousel will move to next track when this audio finishes.',
+                    });
+                  }}
+                  title="Repeat ONLY this active MP3 track"
+                  className={`px-2.5 sm:px-3 py-2 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition-all disabled:opacity-35 ${
+                    repeatSingleAudio
+                      ? 'bg-accent-amber/25 border-accent-amber text-amber-100 shadow-[0_0_16px_rgba(245,158,11,0.3)]'
+                      : 'bg-white/5 border-white/10 text-slate-300 hover:text-white'
+                  }`}
+                >
+                  <Repeat1 className="w-3.5 h-3.5" />
+                  <span>{repeatSingleAudio ? 'Track: ON' : 'This Audio'}</span>
+                </button>
+
+                {/* Per-Carousel Repeat Lock */}
                 <button
                   type="button"
                   disabled={!activeAudio?.url}
                   onClick={() => void toggleRepeatCarousel(currentTrack)}
                   title={
                     currentTrack.repeat
-                      ? 'Repeat ON: Repeating this carousel only'
-                      : 'Repeat OFF: Will advance to next carousel'
+                      ? 'Repeat Carousel ON: Repeating this carousel only'
+                      : 'Repeat Carousel OFF: Advances across carousels'
                   }
-                  className={`px-3 py-2 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition-all disabled:opacity-35 ${
+                  className={`px-2.5 sm:px-3 py-2 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition-all disabled:opacity-35 ${
                     currentTrack.repeat
                       ? 'bg-accent-cyan/20 border-accent-cyan text-accent-cyan shadow-[0_0_16px_rgba(0,240,255,0.28)]'
                       : 'bg-white/5 border-white/10 text-slate-300 hover:text-white'
                   }`}
                 >
                   <Repeat className="w-3.5 h-3.5" />
-                  <span className="hidden xl:inline">
-                    {currentTrack.repeat ? 'Repeat: ON' : 'Repeat'}
-                  </span>
+                  <span>{currentTrack.repeat ? 'Carousel: ON' : 'Repeat Carousel'}</span>
+                </button>
+
+                {/* Loop All Carousels After Final Track */}
+                <button
+                  type="button"
+                  onClick={() => setLoopAllCarousels((v) => !v)}
+                  title="When all carousels complete, restart from the first carousel automatically"
+                  className={`px-2.5 py-2 rounded-xl border text-[11px] font-mono transition-all ${
+                    loopAllCarousels
+                      ? 'bg-accent-indigo/25 border-indigo-400/60 text-indigo-200'
+                      : 'bg-white/5 border-white/10 text-slate-400 hover:text-white'
+                  }`}
+                >
+                  Loop All: {loopAllCarousels ? 'ON' : 'OFF'}
                 </button>
 
                 {/* Time + Animated Wavy Progress Scrubber */}
-                <div className="flex-1 flex items-center gap-3 min-w-0">
-                  <span className="font-mono text-xs text-slate-300 w-12 text-right tabular-nums">
+                <div className="w-full sm:w-auto sm:flex-1 flex items-center gap-2.5 sm:gap-3 min-w-0">
+                  <span className="font-mono text-xs text-slate-300 w-11 sm:w-12 text-right tabular-nums">
                     {activeAudio?.url
                       ? formatDurationHMS(currentTime).slice(3)
                       : '—'}
@@ -1437,7 +1550,7 @@ export function MotivationPage() {
                     }}
                   />
 
-                  <span className="font-mono text-xs text-slate-400 w-12 tabular-nums">
+                  <span className="font-mono text-xs text-slate-400 w-11 sm:w-12 tabular-nums">
                     {activeAudio?.url
                       ? formatDurationHMS(duration).slice(3)
                       : 'VISUAL'}
@@ -1445,7 +1558,7 @@ export function MotivationPage() {
                 </div>
 
                 {activeAudio?.url && (
-                  <div className="flex items-center gap-2 w-28">
+                  <div className="flex items-center gap-2 w-24 sm:w-28">
                     <Volume2 className="w-4 h-4 text-slate-400 shrink-0" />
                     <input
                       type="range"
@@ -1464,8 +1577,8 @@ export function MotivationPage() {
 
           {/* MP3 Playlist Queue Directly Under Carousel */}
           {flatMp3Queue.length > 0 && (
-            <TiltCard className="p-5 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-3">
+            <TiltCard className="p-4 sm:p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3">
                 <div className="flex items-center gap-2">
                   <ListMusic className="w-4 h-4 text-accent-amber" />
                   <h3 className="font-montega text-base font-bold text-white">
@@ -1474,9 +1587,13 @@ export function MotivationPage() {
                   </h3>
                 </div>
                 <span className="text-[11px] font-mono text-slate-400">
-                  {currentTrack.repeat
-                    ? `Repeat Locked on "${currentTrack.title}" • Will not advance`
-                    : 'Click any MP3 to play • Advances carousel by carousel • Stops after final track'}
+                  {repeatSingleAudio
+                    ? `Looping Only "${activeAudio?.title}"`
+                    : currentTrack.repeat
+                      ? `Repeat Carousel Locked on "${currentTrack.title}"`
+                      : loopAllCarousels
+                        ? 'Advances carousel by carousel • Repeats from #1 after final track'
+                        : 'Click any MP3 to play • Stops after final track'}
                 </span>
               </div>
 

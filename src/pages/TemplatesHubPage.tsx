@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Reorder } from 'framer-motion';
 import {
+  Clock,
   Copy,
   Edit3,
   GripVertical,
@@ -14,8 +15,13 @@ import type { TaskCategory, TaskTemplate, TemplateTaskItem } from '../types/mode
 import { TiltCard } from '../components/ui/TiltCard';
 import { MagneticButton } from '../components/ui/MagneticButton';
 import { ModalDrawer } from '../components/ui/ModalDrawer';
+import { DurationTimerPicker } from '../components/ui/DurationTimerPicker';
 import { createId } from '../utils/uid';
-import { formatMinutesReadable } from '../utils/time';
+import {
+  formatCompactTimerSpan,
+  formatSecondsReadable,
+  getTaskTargetSeconds,
+} from '../utils/time';
 
 export function TemplatesHubPage() {
   const {
@@ -32,29 +38,40 @@ export function TemplatesHubPage() {
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [tasks, setTasks] = useState<TemplateTaskItem[]>([]);
+  const [expandedTimerTaskId, setExpandedTimerTaskId] = useState<string | null>(null);
 
   const openCreate = () => {
+    const firstId = createId('titem');
     setEditingId(null);
     setName('');
     setDescription('');
     setTasks([
       {
-        id: createId('titem'),
+        id: firstId,
         priority: 1,
         name: 'Deep Work Block',
         description: '',
         plannedMinutes: 120,
+        plannedSeconds: 7200,
         category: 'GATE',
       },
     ]);
+    setExpandedTimerTaskId(firstId);
     setEditorOpen(true);
   };
 
   const openEdit = (tpl: TaskTemplate) => {
+    const sorted = [...tpl.tasks]
+      .sort((a, b) => a.priority - b.priority)
+      .map((t) => ({
+        ...t,
+        plannedSeconds: getTaskTargetSeconds(t),
+      }));
     setEditingId(tpl.id);
     setName(tpl.name);
     setDescription(tpl.description);
-    setTasks([...tpl.tasks].sort((a, b) => a.priority - b.priority));
+    setTasks(sorted);
+    setExpandedTimerTaskId(sorted[0]?.id || null);
     setEditorOpen(true);
   };
 
@@ -65,12 +82,16 @@ export function TemplatesHubPage() {
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || tasks.length === 0) return;
-    const normalizedTasks = tasks.map((t, idx) => ({
-      ...t,
-      priority: idx + 1,
-      name: t.name.trim() || `Task ${idx + 1}`,
-      plannedMinutes: Math.max(5, t.plannedMinutes),
-    }));
+    const normalizedTasks = tasks.map((t, idx) => {
+      const targetSecs = getTaskTargetSeconds(t);
+      return {
+        ...t,
+        priority: idx + 1,
+        name: t.name.trim() || `Task ${idx + 1}`,
+        plannedSeconds: Math.max(10, targetSecs),
+        plannedMinutes: Math.max(1, Math.round(targetSecs / 60)),
+      };
+    });
 
     await saveTemplate({
       id: editingId || createId('tpl'),
@@ -92,7 +113,7 @@ export function TemplatesHubPage() {
             Task Templates Hub
           </h1>
           <p className="text-sm text-slate-400 mt-1">
-            Global Default Study Preset + personal drag-and-drop custom templates.
+            Global Default Study Preset + personal drag-and-drop custom templates with scrollable 24h task timers.
           </p>
         </div>
         <MagneticButton variant="cyan" onClick={openCreate}>
@@ -103,13 +124,13 @@ export function TemplatesHubPage() {
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {templates.map((tpl) => {
-          const totalMin = tpl.tasks.reduce((a, t) => a + t.plannedMinutes, 0);
+          const totalSecs = tpl.tasks.reduce((a, t) => a + getTaskTargetSeconds(t), 0);
           return (
-            <TiltCard key={tpl.id} className="p-6 flex flex-col justify-between">
+            <TiltCard key={tpl.id} className="p-5 sm:p-6 flex flex-col justify-between">
               <div>
                 <div className="flex items-start justify-between gap-3 mb-2">
                   <div>
-                    <div className="flex items-center gap-2 mb-1">
+                    <div className="flex flex-wrap items-center gap-2 mb-1">
                       {tpl.isGlobalDefault ? (
                         <span className="inline-flex items-center gap-1 text-[11px] font-mono px-2.5 py-0.5 rounded-full bg-accent-indigo/25 border border-indigo-400/40 text-indigo-200">
                           <Lock className="w-3 h-3" />
@@ -121,7 +142,7 @@ export function TemplatesHubPage() {
                         </span>
                       )}
                       <span className="text-xs font-mono text-slate-400">
-                        {formatMinutesReadable(totalMin)}
+                        {formatSecondsReadable(totalSecs)}
                       </span>
                     </div>
                     <h2 className="text-lg font-bold text-white">{tpl.name}</h2>
@@ -137,36 +158,39 @@ export function TemplatesHubPage() {
                 <div className="space-y-2">
                   {[...tpl.tasks]
                     .sort((a, b) => a.priority - b.priority)
-                    .map((task) => (
-                      <div
-                        key={task.id}
-                        className="rounded-xl bg-white/[0.04] border border-white/10 px-3.5 py-2.5 flex items-center justify-between gap-3"
-                      >
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2">
-                            <span className="font-mono text-[11px] font-bold text-accent-cyan">
-                              P{task.priority}
+                    .map((task) => {
+                      const taskSecs = getTaskTargetSeconds(task);
+                      return (
+                        <div
+                          key={task.id}
+                          className="rounded-xl bg-white/[0.04] border border-white/10 px-3.5 py-2.5 flex items-center justify-between gap-3"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono text-[11px] font-bold text-accent-cyan">
+                                P{task.priority}
+                              </span>
+                              <span className="text-xs font-semibold text-white truncate">
+                                {task.name}
+                              </span>
+                            </div>
+                            {task.description && (
+                              <p className="text-[11px] text-slate-400 truncate mt-0.5">
+                                {task.description}
+                              </p>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="text-[10px] px-2 py-0.5 rounded bg-white/10 text-slate-300">
+                              {task.category}
                             </span>
-                            <span className="text-xs font-semibold text-white truncate">
-                              {task.name}
+                            <span className="font-mono text-xs text-accent-amber">
+                              {formatCompactTimerSpan(taskSecs)}
                             </span>
                           </div>
-                          {task.description && (
-                            <p className="text-[11px] text-slate-400 truncate mt-0.5">
-                              {task.description}
-                            </p>
-                          )}
                         </div>
-                        <div className="flex items-center gap-2 shrink-0">
-                          <span className="text-[10px] px-2 py-0.5 rounded bg-white/10 text-slate-300">
-                            {task.category}
-                          </span>
-                          <span className="font-mono text-xs text-slate-300">
-                            {formatMinutesReadable(task.plannedMinutes)}
-                          </span>
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                 </div>
               </div>
 
@@ -219,12 +243,12 @@ export function TemplatesHubPage() {
         })}
       </div>
 
-      {/* Template CRUD & Drag-and-Drop Reorder Modal */}
+      {/* Template CRUD & Drag-and-Drop Reorder Modal with Scrollable 24h Timer Picker */}
       <ModalDrawer
         open={editorOpen}
         onClose={() => setEditorOpen(false)}
         title={editingId ? 'Edit Personal Template' : 'Create Personal Template'}
-        subtitle="Drag tasks by the handle to reorder priority sequence."
+        subtitle="Drag tasks by the handle to reorder priority. Tap the timer badge to scroll, use dropdowns, or type 2h34m56s."
         maxWidthClass="max-w-2xl"
       >
         <form onSubmit={(e) => void handleSave(e)} className="space-y-4">
@@ -254,27 +278,30 @@ export function TemplatesHubPage() {
             />
           </div>
 
-          <div className="space-y-2">
+          <div className="space-y-2.5">
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold text-slate-300">
                 Tasks (Drag to Reorder Priority)
               </span>
               <button
                 type="button"
-                onClick={() =>
+                onClick={() => {
+                  const newId = createId('titem');
                   setTasks((prev) => [
                     ...prev,
                     {
-                      id: createId('titem'),
+                      id: newId,
                       priority: prev.length + 1,
                       name: '',
                       description: '',
                       plannedMinutes: 60,
+                      plannedSeconds: 3600,
                       category: 'GATE',
                     },
-                  ])
-                }
-                className="text-xs text-accent-cyan hover:underline"
+                  ]);
+                  setExpandedTimerTaskId(newId);
+                }}
+                className="text-xs text-accent-cyan font-semibold hover:underline"
               >
                 + Add Task Row
               </button>
@@ -284,91 +311,119 @@ export function TemplatesHubPage() {
               axis="y"
               values={tasks}
               onReorder={handleReorder}
-              className="space-y-2.5"
+              className="space-y-3"
             >
-              {tasks.map((item, idx) => (
-                <Reorder.Item
-                  key={item.id}
-                  value={item}
-                  className="rounded-xl bg-white/[0.04] border border-white/10 p-3 flex items-start gap-2.5"
-                >
-                  <div className="mt-2 cursor-grab active:cursor-grabbing text-slate-500">
-                    <GripVertical className="w-4 h-4" />
-                  </div>
-                  <div className="flex-1 grid grid-cols-1 sm:grid-cols-12 gap-2">
-                    <div className="sm:col-span-6">
-                      <input
-                        required
-                        type="text"
-                        value={item.name}
-                        onChange={(e) =>
-                          setTasks((prev) =>
-                            prev.map((x, i) =>
-                              i === idx ? { ...x, name: e.target.value } : x
-                            )
-                          )
-                        }
-                        placeholder={`P${idx + 1} Task Name`}
-                        className="w-full rounded-lg bg-black/40 border border-white/10 px-2.5 py-1.5 text-xs text-white"
-                      />
-                    </div>
-                    <div className="sm:col-span-3">
-                      <select
-                        value={item.category}
-                        onChange={(e) =>
-                          setTasks((prev) =>
-                            prev.map((x, i) =>
-                              i === idx
-                                ? { ...x, category: e.target.value as TaskCategory }
-                                : x
-                            )
-                          )
-                        }
-                        className="w-full rounded-lg bg-[#0D111C] border border-white/10 px-2 py-1.5 text-xs text-white"
-                      >
-                        <option value="GATE">GATE</option>
-                        <option value="Jobs">Jobs</option>
-                        <option value="GATE + Jobs">GATE + Jobs</option>
-                        <option value="Review">Review</option>
-                      </select>
-                    </div>
-                    <div className="sm:col-span-3 flex items-center gap-1">
-                      <input
-                        type="number"
-                        min={5}
-                        max={720}
-                        step={5}
-                        value={item.plannedMinutes}
-                        onChange={(e) =>
-                          setTasks((prev) =>
-                            prev.map((x, i) =>
-                              i === idx
-                                ? { ...x, plannedMinutes: Number(e.target.value) }
-                                : x
-                            )
-                          )
-                        }
-                        className="w-full rounded-lg bg-black/40 border border-white/10 px-2 py-1.5 text-xs text-white"
-                      />
-                      <span className="text-[10px] text-slate-400">min</span>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={tasks.length <= 1}
-                    onClick={() =>
-                      setTasks((prev) =>
-                        prev
-                          .filter((_, i) => i !== idx)
-                          .map((x, j) => ({ ...x, priority: j + 1 }))
-                      )
-                    }
-                    className="mt-1.5 p-1 text-slate-500 hover:text-accent-crimson disabled:opacity-30"
+              {tasks.map((item, idx) => {
+                const taskSecs = getTaskTargetSeconds(item);
+                const isTimerOpen = expandedTimerTaskId === item.id;
+                return (
+                  <Reorder.Item
+                    key={item.id}
+                    value={item}
+                    className="rounded-2xl bg-white/[0.04] border border-white/10 p-3 space-y-2.5"
                   >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </Reorder.Item>
-              ))}
+                    <div className="flex items-center gap-2">
+                      <div className="cursor-grab active:cursor-grabbing text-slate-500 shrink-0">
+                        <GripVertical className="w-4 h-4" />
+                      </div>
+                      <div className="flex-1 grid grid-cols-1 sm:grid-cols-12 gap-2">
+                        <div className="sm:col-span-5">
+                          <input
+                            required
+                            type="text"
+                            value={item.name}
+                            onChange={(e) =>
+                              setTasks((prev) =>
+                                prev.map((x, i) =>
+                                  i === idx ? { ...x, name: e.target.value } : x
+                                )
+                              )
+                            }
+                            placeholder={`P${idx + 1} Task Name`}
+                            className="w-full rounded-xl bg-black/45 border border-white/10 px-2.5 py-2 text-xs text-white"
+                          />
+                        </div>
+                        <div className="sm:col-span-3">
+                          <select
+                            value={item.category}
+                            onChange={(e) =>
+                              setTasks((prev) =>
+                                prev.map((x, i) =>
+                                  i === idx
+                                    ? { ...x, category: e.target.value as TaskCategory }
+                                    : x
+                                )
+                              )
+                            }
+                            className="w-full rounded-xl bg-[#0D111C] border border-white/10 px-2 py-2 text-xs text-white"
+                          >
+                            <option value="GATE">GATE</option>
+                            <option value="Jobs">Jobs</option>
+                            <option value="GATE + Jobs">GATE + Jobs</option>
+                            <option value="Review">Review</option>
+                          </select>
+                        </div>
+                        <div className="sm:col-span-4">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedTimerTaskId(isTimerOpen ? null : item.id)
+                            }
+                            className={`w-full rounded-xl px-2.5 py-2 text-xs font-mono font-semibold border flex items-center justify-between gap-1.5 transition-all ${
+                              isTimerOpen
+                                ? 'bg-accent-cyan/20 border-accent-cyan text-white shadow-[0_0_16px_rgba(0,240,255,0.2)]'
+                                : 'bg-black/45 border-white/15 hover:border-accent-amber/60 text-accent-amber'
+                            }`}
+                          >
+                            <span className="inline-flex items-center gap-1.5">
+                              <Clock className="w-3.5 h-3.5 text-accent-cyan" />
+                              {formatCompactTimerSpan(taskSecs)}
+                            </span>
+                            <span className="text-[10px] text-slate-400">
+                              {isTimerOpen ? 'Hide Dial' : 'Set Timer'}
+                            </span>
+                          </button>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={tasks.length <= 1}
+                        onClick={() =>
+                          setTasks((prev) =>
+                            prev
+                              .filter((_, i) => i !== idx)
+                              .map((x, j) => ({ ...x, priority: j + 1 }))
+                          )
+                        }
+                        className="p-1 text-slate-500 hover:text-accent-crimson disabled:opacity-30 shrink-0"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    {isTimerOpen && (
+                      <DurationTimerPicker
+                        compact
+                        label={`P${idx + 1} Duration Timer (Scroll / Dropdown / 2h34m56s)`}
+                        valueSeconds={taskSecs}
+                        onChange={(nextSecs) =>
+                          setTasks((prev) =>
+                            prev.map((x, i) =>
+                              i === idx
+                                ? {
+                                    ...x,
+                                    plannedSeconds: nextSecs,
+                                    plannedMinutes: Math.max(1, Math.round(nextSecs / 60)),
+                                  }
+                                : x
+                            )
+                          )
+                        }
+                      />
+                    )}
+                  </Reorder.Item>
+                );
+              })}
             </Reorder.Group>
           </div>
 

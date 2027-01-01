@@ -38,6 +38,8 @@ import { useResolvedMediaUrl } from '../hooks/useResolvedMediaUrl';
 import { useToast } from '../contexts/ToastContext';
 import { uploadUserFile } from '../services/storageService';
 import {
+  buildGeminiPrefillUrl,
+  buildGeminiReadyPrompt,
   copyMarkdownToClipboard,
   downloadMarkdownFile,
 } from '../services/geminiExport';
@@ -213,6 +215,7 @@ function renderActivePieSlice(props: any) {
 export function AnalyticsPage() {
   const {
     user,
+    settings,
     cycles,
     activeCycle,
     sessions,
@@ -1522,6 +1525,30 @@ export function AnalyticsPage() {
                           <Download className="w-4 h-4" />
                           Download .md
                         </MagneticButton>
+                        <MagneticButton
+                          variant="emerald"
+                          onClick={async () => {
+                            const promptText = buildGeminiReadyPrompt(selectedReport);
+                            await copyMarkdownToClipboard(promptText);
+                            window.open(
+                              buildGeminiPrefillUrl(
+                                settings.geminiChatUrl || 'https://gemini.google.com/app',
+                                promptText
+                              ),
+                              '_blank',
+                              'noopener,noreferrer'
+                            );
+                            pushToast({
+                              type: 'success',
+                              title: 'Full .md Report Copied & Ready in Clipboard!',
+                              description:
+                                'Gemini Chat opened — press Ctrl+V (or Paste) to drop the complete Markdown report.',
+                            });
+                          }}
+                        >
+                          <ExternalLink className="w-4 h-4" />
+                          Copy .md &amp; Open Gemini
+                        </MagneticButton>
                         {selectedCycle.status !== 'ACTIVE' &&
                           selectedCycle.status !== 'PAUSED' && (
                             <MagneticButton
@@ -1531,7 +1558,7 @@ export function AnalyticsPage() {
                               }
                             >
                               <Sparkles className="w-4 h-4" />
-                              Export to Gemini
+                              Lock &amp; Auto-Export
                             </MagneticButton>
                           )}
                       </>

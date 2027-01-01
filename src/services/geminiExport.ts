@@ -1,5 +1,35 @@
 import type { CycleReport } from '../types/models';
 
+export function buildGeminiReadyPrompt(report: CycleReport): string {
+  return [
+    `Analyze my completed G.R.I.N.D 24-hour cycle report (${report.cycleLabel}) and give me:`,
+    '1. Deep-work execution score & gap diagnosis',
+    '2. Key weak areas / blockers to fix first',
+    '3. Concrete priority plan for my next 24-hour cycle',
+    '',
+    '---',
+    '',
+    report.markdownContent,
+  ].join('\n');
+}
+
+export function buildGeminiPrefillUrl(baseUrl: string, readyPrompt: string): string {
+  const trimmed = (baseUrl || 'https://gemini.google.com/app').trim();
+  if (!trimmed) return 'https://gemini.google.com/app';
+  try {
+    const parsed = new URL(trimmed);
+    const encoded = encodeURIComponent(readyPrompt);
+    // Attach ?prompt= for compatible Gemini URL-Prefill extensions/userscripts if total URL is within browser limits
+    if (trimmed.length + encoded.length < 7500 && !parsed.searchParams.has('prompt')) {
+      parsed.searchParams.set('prompt', readyPrompt);
+      return parsed.toString();
+    }
+    return trimmed;
+  } catch {
+    return trimmed;
+  }
+}
+
 export function downloadMarkdownFile(filename: string, content: string): void {
   const blob = new Blob([content], { type: 'text/markdown;charset=utf-8' });
   const url = URL.createObjectURL(blob);
@@ -44,14 +74,18 @@ export async function triggerGeminiExportWorkflow(params: {
   copiedToClipboard: boolean;
   openedGeminiTab: boolean;
   webhookDispatched: boolean;
+  readyPrompt: string;
+  launchUrl: string;
 }> {
   const { report, geminiChatUrl, geminiWebhookUrl } = params;
+  const readyPrompt = buildGeminiReadyPrompt(report);
+  const launchUrl = buildGeminiPrefillUrl(geminiChatUrl, readyPrompt);
 
-  const copiedToClipboard = await copyMarkdownToClipboard(report.markdownContent);
+  const copiedToClipboard = await copyMarkdownToClipboard(readyPrompt);
 
   let openedGeminiTab = false;
-  if (geminiChatUrl && geminiChatUrl.trim()) {
-    const opened = window.open(geminiChatUrl.trim(), '_blank', 'noopener,noreferrer');
+  if (launchUrl) {
+    const opened = window.open(launchUrl, '_blank', 'noopener,noreferrer');
     openedGeminiTab = Boolean(opened);
   }
 
@@ -66,6 +100,7 @@ export async function triggerGeminiExportWorkflow(params: {
           cycleLabel: report.cycleLabel,
           cycleStatus: report.cycleStatus,
           markdown: report.markdownContent,
+          prompt: readyPrompt,
           exportedAtMs: Date.now(),
         }),
       });
@@ -79,5 +114,7 @@ export async function triggerGeminiExportWorkflow(params: {
     copiedToClipboard,
     openedGeminiTab,
     webhookDispatched,
+    readyPrompt,
+    launchUrl,
   };
 }

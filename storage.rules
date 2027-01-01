@@ -50,6 +50,12 @@ service firebase.storage {
         );
     }
 
+    // Shared Universal Vault Storage (PDFs & Attachments accessible to all whitelisted users)
+    match /universalVault/{allPaths=**} {
+      allow read: if isWhitelisted();
+      allow write, delete: if isWhitelisted();
+    }
+
     match /{allPaths=**} {
       allow read, write: if false;
     }
