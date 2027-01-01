@@ -32,6 +32,10 @@ import {
   copyMarkdownToClipboard,
   downloadMarkdownFile,
 } from '../../services/geminiExport';
+import {
+  buildAndroidBrowserIntentUrl,
+  isAndroidInAppBrowser,
+} from '../../utils/browserOpen';
 import { ModalDrawer } from '../ui/ModalDrawer';
 import { MagneticButton } from '../ui/MagneticButton';
 import { FloatingCalendarPopover } from '../ui/FloatingCalendarPopover';
@@ -224,6 +228,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [hoveredRailId, setHoveredRailId] = useState<string | null>(null);
   const [hoveredTopId, setHoveredTopId] = useState<string | null>(null);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [inAppBannerDismissed, setInAppBannerDismissed] = useState(false);
+  const showAndroidInAppHandoff = useMemo(
+    () => isAndroidInAppBrowser() && !inAppBannerDismissed,
+    [inAppBannerDismissed]
+  );
   const [showMobileBottomDock, setShowMobileBottomDock] = useState<boolean>(() => {
     try {
       return localStorage.getItem('grind_mobile_bottom_dock') === 'true';
@@ -640,6 +649,35 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </div>
             </div>
           </header>
+
+          {/* Android Google/In-App WebView -> Open directly in Chrome / Edge Banner */}
+          {showAndroidInAppHandoff && (
+            <div className="md:hidden mx-4 mt-3 rounded-2xl bg-accent-cyan/15 border border-accent-cyan/45 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
+              <div className="text-slate-100 min-w-0">
+                <span className="font-semibold text-accent-cyan">In-App Viewer Detected:</span>{' '}
+                Open in full browser so Back &amp; tabs stay clean.
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <a
+                  href={
+                    buildAndroidBrowserIntentUrl(window.location.href) ||
+                    window.location.href
+                  }
+                  className="px-2.5 py-1 rounded-full bg-accent-cyan text-[#07090F] font-bold text-[11px] whitespace-nowrap"
+                >
+                  Open Chrome/Edge
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setInAppBannerDismissed(true)}
+                  aria-label="Dismiss"
+                  className="p-1 text-slate-400 hover:text-white"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Pending Gemini Export Banner */}
           <AnimatePresence>

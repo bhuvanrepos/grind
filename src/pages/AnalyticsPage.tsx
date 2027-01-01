@@ -58,6 +58,7 @@ import {
   toTimeInputValue,
   TWENTY_FOUR_HOURS_MS,
 } from '../utils/time';
+import { openExternalInBrowser, openPdfInNewTab } from '../utils/browserOpen';
 
 type AnalyticsTab = 'graphs' | 'reports' | 'assets';
 
@@ -1903,15 +1904,14 @@ export function AnalyticsPage() {
                       <div className="text-[11px] text-slate-400 mt-1 truncate">
                         Author:{' '}
                         {asset.authorLink ? (
-                          <a
-                            href={asset.authorLink}
-                            target="_blank"
-                            rel="noopener noreferrer"
+                          <button
+                            type="button"
+                            onClick={() => openExternalInBrowser(asset.authorLink!)}
                             className="text-accent-cyan hover:underline inline-flex items-center gap-0.5"
                           >
                             {asset.authorName}
                             <ExternalLink className="w-2.5 h-2.5" />
-                          </a>
+                          </button>
                         ) : (
                           asset.authorName
                         )}
@@ -2199,15 +2199,21 @@ export function AnalyticsPage() {
             )}
             <div className="flex items-center justify-between text-xs text-slate-400">
               <span>Linked Task: {previewAsset.taskName}</span>
-              <a
-                href={resolvedPreviewUrl || previewAsset.fileUrl}
-                target="_blank"
-                rel="noopener noreferrer"
+              <button
+                type="button"
+                onClick={() => {
+                  const target = resolvedPreviewUrl || previewAsset.fileUrl;
+                  if (previewAsset.fileType === 'pdf') {
+                    openPdfInNewTab(target);
+                  } else {
+                    openExternalInBrowser(target);
+                  }
+                }}
                 className="text-accent-cyan hover:underline inline-flex items-center gap-1"
               >
                 Open Original in New Tab
                 <ExternalLink className="w-3.5 h-3.5" />
-              </a>
+              </button>
             </div>
           </div>
         )}

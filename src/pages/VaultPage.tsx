@@ -47,6 +47,7 @@ import { MagneticButton } from '../components/ui/MagneticButton';
 import { ModalDrawer } from '../components/ui/ModalDrawer';
 import { createId } from '../utils/uid';
 import { formatDateTimeReadable } from '../utils/time';
+import { openExternalInBrowser, openPdfInNewTab } from '../utils/browserOpen';
 
 const CATEGORIES: Array<'All' | VaultCategory> = [
   'All',
@@ -496,15 +497,14 @@ function VaultAttachmentActions({
               View
             </button>
           ) : (
-            <a
-              href={targetUrl}
-              target="_blank"
-              rel="noopener noreferrer"
+            <button
+              type="button"
+              onClick={() => openPdfInNewTab(targetUrl)}
               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/40 text-[11px] font-semibold text-amber-100"
             >
               <ExternalLink className="w-3 h-3" />
-              Open
-            </a>
+              Open PDF (New Tab)
+            </button>
           )}
 
           <button
@@ -1190,15 +1190,14 @@ export function VaultPage() {
                           {item.title}
                         </h3>
                         {item.primaryUrl && (
-                          <a
-                            href={item.primaryUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-xs text-accent-cyan hover:underline inline-flex items-center gap-1 mt-1 max-w-full truncate"
+                          <button
+                            type="button"
+                            onClick={() => openExternalInBrowser(item.primaryUrl)}
+                            className="text-xs text-accent-cyan hover:underline inline-flex items-center gap-1 mt-1 max-w-full truncate text-left"
                           >
                             <span className="truncate">{item.primaryUrl}</span>
                             <ExternalLink className="w-3 h-3 shrink-0" />
-                          </a>
+                          </button>
                         )}
 
                         {attachments.length > 0 && (
@@ -1238,16 +1237,15 @@ export function VaultPage() {
                               Supplemental Links
                             </div>
                             {item.supplementalLinks.map((sup) => (
-                              <a
+                              <button
                                 key={sup.id}
-                                href={sup.url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="flex items-center justify-between text-xs text-slate-300 hover:text-accent-cyan py-0.5"
+                                type="button"
+                                onClick={() => openExternalInBrowser(sup.url)}
+                                className="w-full flex items-center justify-between text-xs text-slate-300 hover:text-accent-cyan py-0.5 text-left"
                               >
                                 <span className="truncate">{sup.label}</span>
                                 <ExternalLink className="w-3 h-3 shrink-0 ml-2" />
-                              </a>
+                              </button>
                             ))}
                           </div>
                         )}
@@ -1457,15 +1455,14 @@ export function VaultPage() {
                               <div className="pt-3.5 mt-3.5 border-t border-white/10 space-y-3">
                                 {item.primaryUrl && (
                                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-black/40 border border-white/10 px-3 py-2">
-                                    <a
-                                      href={item.primaryUrl}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="text-xs text-accent-cyan hover:underline inline-flex items-center gap-1.5 min-w-0 flex-1"
+                                    <button
+                                      type="button"
+                                      onClick={() => openExternalInBrowser(item.primaryUrl!)}
+                                      className="text-xs text-accent-cyan hover:underline inline-flex items-center gap-1.5 min-w-0 flex-1 text-left"
                                     >
                                       <span className="truncate">{item.primaryUrl}</span>
                                       <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-                                    </a>
+                                    </button>
                                     <button
                                       type="button"
                                       onClick={() => void copyUrl(item.primaryUrl!)}
@@ -1520,16 +1517,15 @@ export function VaultPage() {
                                       Supplemental Links
                                     </div>
                                     {item.supplementalLinks.map((sup) => (
-                                      <a
+                                      <button
                                         key={sup.id}
-                                        href={sup.url}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="flex items-center justify-between text-xs text-slate-300 hover:text-accent-cyan py-0.5"
+                                        type="button"
+                                        onClick={() => openExternalInBrowser(sup.url)}
+                                        className="w-full flex items-center justify-between text-xs text-slate-300 hover:text-accent-cyan py-0.5 text-left"
                                       >
                                         <span className="truncate">{sup.label}</span>
                                         <ExternalLink className="w-3 h-3 shrink-0 ml-2" />
-                                      </a>
+                                      </button>
                                     ))}
                                   </div>
                                 )}

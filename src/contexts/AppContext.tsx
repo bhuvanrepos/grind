@@ -254,7 +254,81 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     isAdmin: false,
   });
 
-  const [activePage, setActivePage] = useState<PageId>('command-center');
+  const [activePage, setActivePageState] = useState<PageId>(() => {
+    if (typeof window !== 'undefined') {
+      const hash = window.location.hash.replace(/^#\/?/, '') as PageId;
+      const valid: PageId[] = [
+        'command-center',
+        'analytics',
+        'templates',
+        'vault',
+        'motivation',
+        'settings',
+      ];
+      if (valid.includes(hash)) return hash;
+    }
+    return 'command-center';
+  });
+
+  // Push browser history entries for intra-app page switches so mobile Back returns to prior G.R.I.N.D page instead of exiting the site
+  const setActivePage = useCallback(
+    (nextPage: PageId) => {
+      setActivePageState((prev) => {
+        if (prev === nextPage) return prev;
+        if (typeof window !== 'undefined') {
+          try {
+            window.history.pushState(
+              { grindPage: nextPage },
+              '',
+              `#/${nextPage}`
+            );
+          } catch {
+            // ignore history restriction errors
+          }
+        }
+        return nextPage;
+      });
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const valid: PageId[] = [
+      'command-center',
+      'analytics',
+      'templates',
+      'vault',
+      'motivation',
+      'settings',
+    ];
+    try {
+      if (!window.history.state?.grindPage) {
+        window.history.replaceState(
+          { grindPage: activePage },
+          '',
+          `#/${activePage}`
+        );
+      }
+    } catch {
+      // ignore history errors
+    }
+
+    const onPopState = (ev: PopStateEvent) => {
+      const candidate =
+        (ev.state?.grindPage as PageId | undefined) ||
+        (window.location.hash.replace(/^#\/?/, '') as PageId);
+      if (valid.includes(candidate)) {
+        setActivePageState(candidate);
+      } else {
+        setActivePageState('command-center');
+      }
+    };
+
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [isLocked, setIsLocked] = useState<boolean>(false);
   const [gateCheckedForSession, setGateCheckedForSession] = useState<boolean>(false);
   const [showOnboarding, setShowOnboarding] = useState<boolean>(false);
